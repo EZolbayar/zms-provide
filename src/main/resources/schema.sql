@@ -106,6 +106,7 @@ CREATE TABLE dbo.TBSAINUPLOADLOG (
     SUCCESS            BIT            NOT NULL,
     ERRORMESSAGE       NVARCHAR(MAX)  NULL,
     ACCOUNTMODIFIEDON  DATETIME2(3)   NULL,
+    ACCOUNTBALANCE     DECIMAL(19, 4) NULL,
     UPLOADEDON         DATETIME2(3)   NOT NULL,
     UPLOADEDBY         NVARCHAR(50)   NULL,
     CONSTRAINT PK_TBSAINUPLOADLOG PRIMARY KEY CLUSTERED (LOGID)
@@ -119,6 +120,11 @@ CREATE INDEX IX_TBSAINUPLOADLOG_ACCOUNT ON dbo.TBSAINUPLOADLOG (ACCOUNTID, CHANG
 -- Sain-ийн талбар бүрийн алдааны код (validate) 2000 тэмдэгтэд багтахгүй тул хуучин баганыг томруулна.
 IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.TBSAINUPLOADLOG') AND name = N'ERRORMESSAGE' AND max_length <> -1)
 ALTER TABLE dbo.TBSAINUPLOADLOG ALTER COLUMN ERRORMESSAGE NVARCHAR(MAX) NULL;
+
+-- Илгээх үеийн дансны үлдэгдэл: дараагийн эргэн төлөлтөд аль төлөлт шинэ болохыг тооцно. Өмнө нь
+-- үүссэн хүснэгтэд багана нэмнэ (хуучин мөрүүдэд NULL).
+IF OBJECT_ID(N'dbo.TBSAINUPLOADLOG', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.TBSAINUPLOADLOG', N'ACCOUNTBALANCE') IS NULL
+ALTER TABLE dbo.TBSAINUPLOADLOG ADD ACCOUNTBALANCE DECIMAL(19, 4) NULL;
 
 
 -- Хаягийн лавлах (аймаг/хот, сум/дүүрэг). Харилцагч бүртгэх формын сонголт болон ЗМС рүү илгээх үеийн

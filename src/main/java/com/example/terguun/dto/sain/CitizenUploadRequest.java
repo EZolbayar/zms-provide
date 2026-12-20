@@ -24,6 +24,7 @@ public class CitizenUploadRequest {
     @JsonProperty("data_provider_branch")
     private String dataProviderBranch;
 
+    /** Шинэ зээлдэгч бол CustomerData (add), бүртгэлтэй бол CustomerUpdateData (update). */
     @JsonProperty("customer_data")
-    private List<CustomerData> customerData;
+    private List<?> customerData;
 }

@@ -166,7 +166,7 @@ export default function CitizenUploadPage() {
                 <div className="panel-toolbar">
                     <div>
                         <h3>Нийлүүлэх мэдээлэл</h3>
-                        <p>Сүүлийн хугацаанд үүссэн шинэ зээл, зээл хаах, эргэн төлөлтийн жагсаалт (/api/send-data)</p>
+                        <p>ЗМС рүү хараахан илгээгдээгүй шинэ зээл, зээл хаах, эргэн төлөлтийн жагсаалт (/api/send-data)</p>
                     </div>
                     <button className="outline-button" onClick={loadRecentChanges} disabled={recentBusy}>
                         Шинэчлэх
@@ -224,7 +224,7 @@ export default function CitizenUploadPage() {
                                     );
                                 })
                             ) : (
-                                <tr><td className="empty-state" colSpan={8}>{recentBusy ? "Ачааллаж байна..." : "Сүүлийн хугацаанд өөрчлөлт алга."}</td></tr>
+                                <tr><td className="empty-state" colSpan={8}>{recentBusy ? "Ачааллаж байна..." : "Илгээгдээгүй өөрчлөлт алга."}</td></tr>
                             )}
                         </tbody>
                     </table>
