@@ -27,7 +27,9 @@ echo [1/5] Frontend build...
 pushd frontend
 set "NEXT_PUBLIC_API_BASE_URL="
 set "NEXT_PUBLIC_USE_DUMMY_DATA=false"
-call npx next build
+rem "npm run build" ni next build-iin daraa postbuild (scripts\flatten-export-segments.mjs)-iig
+rem ajilluulna: Windows deer havtas bolj garsan prefetch failuudyg browseriin husdeg ner ruu shiljuulne.
+call npm run build
 set "RC=!errorlevel!"
 popd
 if not "!RC!"=="0" goto :error
