@@ -25,6 +25,7 @@ public class EntityUploadRequest {
     @JsonProperty("data_provider_branch")
     private String dataProviderBranch;
 
+    /** Шинэ зээлдэгч бол EntityData (add), бүртгэлтэй бол CustomerUpdateData (update). */
     @JsonProperty("customer_data")
-    private List<EntityData> customerData;
+    private List<?> customerData;
 }

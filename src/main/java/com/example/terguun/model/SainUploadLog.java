@@ -1,5 +1,6 @@
 package com.example.terguun.model;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.Column;
@@ -60,6 +61,13 @@ public class SainUploadLog {
     /** Илгээх үеийн TBACCOUNTS.MODIFIEDON. Эргэн төлөлт дахин гарах эсэхийг эндээс шийднэ. */
     @Column(name = "ACCOUNTMODIFIEDON")
     private LocalDateTime accountModifiedOn;
+
+    /**
+     * Илгээх үеийн TBACCOUNTS.BALANCE. Энэ үлдэгдэл хүртэлх төлөлтүүд ЗМС рүү очсон гэж үзэж, дараагийн
+     * эргэн төлөлтөд зөвхөн түүнээс хойшхи төлөлтийг илгээнэ (давхардвал DBE1021). Хуучин бүртгэлд хоосон.
+     */
+    @Column(name = "ACCOUNTBALANCE")
+    private BigDecimal accountBalance;
 
     @Column(name = "UPLOADEDON")
     private LocalDateTime uploadedOn;

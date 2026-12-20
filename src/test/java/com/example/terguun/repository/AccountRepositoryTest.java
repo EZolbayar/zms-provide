@@ -84,8 +84,49 @@ class AccountRepositoryTest {
         // Зээл олгосон үеийн анхны бичилт (modifiedOn = createdOn) төлөлт биш.
         insertAccount("R-FRESH", "A", "500", NOW.minusDays(3), NOW.minusDays(3));
 
-        assertThat(ids(accounts.findPendingRepayments(SINCE, "A", "REPAYMENT")))
+        assertThat(ids(accounts.findPendingRepayments(SINCE, "A")))
                 .containsExactlyInAnyOrder("R-PENDING", "R-AGAIN", "R-RACE");
+    }
+
+    @Test
+    void closureAlreadyReportedByAFullUploadIsNotListedAgain() {
+        // Нээгээд хаасан зээлийг хаагдсаны дараа NEW_LOAN-оор бүтнээр нь (хаагдсан төлөвтэй) илгээсэн.
+        insertAccount("C-IN-NEW", "C", "0", NOW.minusDays(20), NOW.minusDays(8));
+        saveLog("C-IN-NEW", "NEW_LOAN", true, NOW.minusDays(7), NOW.minusDays(8));
+        // NEW_LOAN нь хаагдахаас өмнө илгээгдсэн: хаалт мэдэгдээгүй.
+        insertAccount("C-AFTER-NEW", "C", "0", NOW.minusDays(20), NOW.minusDays(8));
+        saveLog("C-AFTER-NEW", "NEW_LOAN", true, NOW.minusDays(19), NOW.minusDays(20));
+
+        assertThat(ids(accounts.findPendingClosedLoans(SINCE, "C", "CLOSED_LOAN"))).containsExactly("C-AFTER-NEW");
+    }
+
+    @Test
+    void repaymentAlreadyReportedByAFullUploadIsNotListedAgain() {
+        insertAccount("R-IN-NEW", "A", "400", NOW.minusDays(20), NOW.minusDays(8));
+        saveLog("R-IN-NEW", "NEW_LOAN", true, NOW.minusDays(7), NOW.minusDays(8));
+        insertAccount("R-AFTER-NEW", "A", "400", NOW.minusDays(20), NOW.minusDays(8));
+        saveLog("R-AFTER-NEW", "NEW_LOAN", true, NOW.minusDays(19), NOW.minusDays(20));
+
+        assertThat(ids(accounts.findPendingRepayments(SINCE, "A"))).containsExactly("R-AFTER-NEW");
+    }
+
+    @Test
+    void registeredClientsAreThoseWithASuccessfulUpload() {
+        saveLog("A-1", "NEW_LOAN", true, NOW.minusDays(3), null);
+        logs.save(SainUploadLog.builder().accountId("A-2").clientId("00151").changeType("NEW_LOAN")
+                .success(false).uploadedOn(NOW.minusDays(3)).build());
+
+        assertThat(logs.findRegisteredClientIds(List.of("00150", "00151", "00152"))).containsExactly("00150");
+    }
+
+    @Test
+    void storesTheBalanceSentWithEachUpload() {
+        logs.save(SainUploadLog.builder().accountId("A-1").clientId("00150").changeType("REPAYMENT")
+                .success(true).uploadedOn(NOW).accountBalance(new BigDecimal("600000.50")).build());
+        saveLog("A-1", "REPAYMENT", false, NOW.plusMinutes(1), null);
+
+        assertThat(logs.findBySuccessTrueAndAccountIdIn(List.of("A-1"))).singleElement()
+                .satisfies(log -> assertThat(log.getAccountBalance()).isEqualByComparingTo("600000.50"));
     }
 
     @Test

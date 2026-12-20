@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,6 +16,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -28,18 +30,22 @@ import com.example.terguun.dto.SainUploadPayload;
 import com.example.terguun.dto.sain.CustomerAddress;
 import com.example.terguun.dto.sain.CustomerBankRelation;
 import com.example.terguun.dto.sain.CustomerData;
+import com.example.terguun.dto.sain.CustomerUpdateData;
 import com.example.terguun.dto.sain.EntityAddress;
 import com.example.terguun.dto.sain.EntityData;
 import com.example.terguun.dto.sain.LoanInformation;
 import com.example.terguun.dto.sain.LoanPayment;
 import com.example.terguun.dto.sain.LoanSchedule;
 import com.example.terguun.dto.sain.LoanTransactions;
+import com.example.terguun.dto.sain.LoanTransactionsUpdate;
+import com.example.terguun.dto.sain.LoanUpdate;
 import com.example.terguun.dto.sain.OrgCeo;
 import com.example.terguun.dto.sain.OrgRate;
 import com.example.terguun.exception.ResourceNotFoundException;
 import com.example.terguun.model.Account;
 import com.example.terguun.model.Customer;
 import com.example.terguun.model.LoanInstallment;
+import com.example.terguun.model.SainUploadLog;
 import com.example.terguun.repository.AccountRepository;
 import com.example.terguun.repository.CustomerRepository;
 import com.example.terguun.repository.LoanInstallmentRepository;
@@ -147,8 +153,7 @@ public class RecentlyDataService {
                 List<Account> newAccounts = accountRepository.findPendingNewLoans(since, ChangeType.NEW_LOAN.name());
                 List<Account> closedAccounts = accountRepository.findPendingClosedLoans(since, ACCOUNT_STATUS_CLOSED,
                                 ChangeType.CLOSED_LOAN.name());
-                List<Account> repaidAccounts = accountRepository.findPendingRepayments(since, ACCOUNT_STATUS_ACTIVE,
-                                ChangeType.REPAYMENT.name());
+                List<Account> repaidAccounts = accountRepository.findPendingRepayments(since, ACCOUNT_STATUS_ACTIVE);
                 log.info("{}-оос хойшхи илгээгдээгүй өөрчлөлт: шинэ={}, хаагдсан={}, эргэн төлөлт={}",
                                 since, newAccounts.size(), closedAccounts.size(), repaidAccounts.size());
 
@@ -171,6 +176,10 @@ public class RecentlyDataService {
          *
          * TBCUSTOMERS.CLIENTTYPE = "0" (хуулийн этгээд) бол /upload-entity-ийн бүтцээр, бусад тохиолдолд
          * иргэний /upload-citizen-ийн бүтцээр угсарна. Хариу нь оролтын дарааллаа хадгална.
+         *
+         * Мөр бүрд хоёр хэлбэр бэлдэнэ (SainUploadPayload харна уу): шинэ зээлдэгчийг бүтнээр нь бүртгэх add,
+         * ЗМС-д бүртгэлтэй зээлдэгчийн зөвхөн өөрчлөлтийг илгээх update. Бүх мөрийг add-аар илгээдэг байсан тул
+         * бүртгэлтэй зээлдэгчийн төлөлт, хаалт, шинэ зээл RTE1000 ("Тухайн зээлдэгч бүртгэгдсэн байна") өгдөг байв.
          */
         public List<SainUploadPayload> buildForUpload(List<RecentUploadItem> items) {
                 if (items == null || items.isEmpty()) {
@@ -188,21 +197,139 @@ public class RecentlyDataService {
                 Map<String, Account> accounts = inChunks(accountIds, accountRepository::findAllById).stream()
                                 .collect(Collectors.toMap(Account::getAccountId, Function.identity(), (a, b) -> a));
                 Map<String, List<LoanInstallment>> installments = loadInstallments(accountIds);
+                Set<String> registeredClients = new HashSet<>(
+                                inChunks(clientIds, uploadLogRepository::findRegisteredClientIds));
+                Map<String, SainUploadLog> lastReported = lastSuccessfulUploads(accountIds);
+                // Ижил багцад NEW_LOAN-оор илгээгдэх данс: бүтэн payload нь бүх төлөлтийг агуулна.
+                Set<String> newLoansInBatch = items.stream()
+                                .filter(item -> ChangeType.NEW_LOAN.name().equals(item.getChangeType()))
+                                .map(RecentUploadItem::getAccountId)
+                                .filter(Objects::nonNull)
+                                .collect(Collectors.toSet());
 
                 return items.stream().map(item -> {
                         Customer customer = requireCustomer(item.getClientId(), customers);
                         Account loanAccount = accounts.get(item.getAccountId());
                         List<LoanInstallment> schedule = installments.getOrDefault(item.getAccountId(), List.of());
                         boolean legalEntity = isLegalEntity(customer);
+                        Object loanUpdate = loanAccount == null ? null
+                                        : buildLoanForUpdate(item.getChangeType(), loanAccount, schedule,
+                                                        newLoansInBatch.contains(item.getAccountId()),
+                                                        lastReported.get(item.getAccountId()));
                         return new SainUploadPayload(
                                         legalEntity ? null : buildCustomerData(customer, loanAccount, schedule, true),
                                         legalEntity ? buildEntityData(customer, loanAccount, schedule) : null,
+                                        loanUpdate == null ? null : buildCustomerUpdate(customer, legalEntity, loanUpdate),
+                                        registeredClients.contains(item.getClientId()),
                                         item.getClientId(),
                                         item.getAccountId(),
                                         item.getChangeType(),
                                         customer.getClientType(),
-                                        loanAccount == null ? null : loanAccount.getModifiedOn());
+                                        loanAccount == null ? null : loanAccount.getModifiedOn(),
+                                        loanAccount == null ? null : loanAccount.getBalance());
                 }).collect(Collectors.toList());
+        }
+
+        /** Данс бүрийн хамгийн сүүлийн амжилттай илгээлт. */
+        private Map<String, SainUploadLog> lastSuccessfulUploads(Collection<String> accountIds) {
+                return inChunks(accountIds, uploadLogRepository::findBySuccessTrueAndAccountIdIn).stream()
+                                .collect(Collectors.toMap(SainUploadLog::getAccountId, Function.identity(),
+                                                BinaryOperator.maxBy(Comparator.comparing(SainUploadLog::getUploadedOn,
+                                                                Comparator.nullsFirst(Comparator.naturalOrder())))));
+        }
+
+        /**
+         * ЗМС-д бүртгэлтэй зээлдэгчийн customer_data (action = update). xml_to_json_documentation-ийн дагуу
+         * зөвхөн түлхүүр (иргэн: c_civil_id, хуулийн этгээд: o_c_regnum) ба зээлийн мэдээлэл явна — нэр, хаяг
+         * зэргийг дахин илгээхгүй.
+         */
+        private CustomerUpdateData buildCustomerUpdate(Customer customer, boolean legalEntity, Object loan) {
+                CustomerUpdateData.CustomerUpdateDataBuilder update = CustomerUpdateData.builder()
+                                .action(CustomerUpdateData.ACTION)
+                                .loanInformation(List.of(loan));
+                if (legalEntity) {
+                        update.regnum(customer.getOrgPinId());
+                } else if (customer.getCivilId() != null && !customer.getCivilId().isBlank()) {
+                        update.civilId(customer.getCivilId());
+                } else {
+                        update.regnum(customer.getPinId());
+                }
+                return update.build();
+        }
+
+        /**
+         * Бүртгэлтэй зээлдэгчид илгээх зээлийн блок.
+         * <ul>
+         * <li>Шинэ зээл: бүтэн LoanInformation (action = add), add хэлбэртэй яг ижил.</li>
+         * <li>Данс одоо хаагдсан: xml_to_json_documentation-ийн "Зээл хаах" жишээ.</li>
+         * <li>Бусад (эргэн төлөлт): шинэ үлдэгдэл ба ЗМС рүү хараахан очоогүй төлөлтүүд.</li>
+         * </ul>
+         * Хаалт, төлөлтийг жагсаалтын төрлөөр биш дансны одоогийн төлвөөр сонгоно: жагсаалтад "эргэн төлөлт"
+         * гэж гарсан зээл илгээх үед бүрэн хаагдсан байж болно.
+         */
+        private Object buildLoanForUpdate(String changeType, Account account, List<LoanInstallment> installments,
+                        boolean newLoanInBatch, SainUploadLog lastReported) {
+                if (ChangeType.NEW_LOAN.name().equals(changeType)) {
+                        return buildLoanInformation(account, installments);
+                }
+                if (isClosed(account)) {
+                        return LoanUpdate.builder()
+                                        .action(LoanUpdate.ACTION)
+                                        .contractNo(contractNo(account))
+                                        .balanceLcy(AMOUNT_ZERO)
+                                        .balanceFcy(AMOUNT_ZERO)
+                                        .interestBalanceLcy(AMOUNT_ZERO)
+                                        .interestBalanceFcy(AMOUNT_ZERO)
+                                        .additionalInterestBalanceLcy(AMOUNT_ZERO)
+                                        .additionalInterestBalanceFcy(AMOUNT_ZERO)
+                                        .status(loanStatusClosed)
+                                        .decideStatus(loanDecideStatus)
+                                        .paidDate(paidDate(account))
+                                        .build();
+                }
+                List<LoanPayment> payments = newLoanInBatch ? List.of()
+                                : unreportedPayments(account, installments, lastReported).stream()
+                                                .map(this::toLoanPayment)
+                                                .collect(Collectors.toList());
+                return LoanUpdate.builder()
+                                .action(LoanUpdate.ACTION)
+                                .contractNo(contractNo(account))
+                                .balanceLcy(amount(account.getBalance()))
+                                .balanceFcy(AMOUNT_ZERO)
+                                .interestBalanceLcy(amount(account.getInterestBalance()))
+                                .interestBalanceFcy(AMOUNT_ZERO)
+                                .additionalInterestBalanceLcy(amount(account.getPenaltyBalance()))
+                                .additionalInterestBalanceFcy(AMOUNT_ZERO)
+                                .loanTransactions(payments.isEmpty() ? null
+                                                : LoanTransactionsUpdate.builder().loanPayment(payments).build())
+                                .build();
+        }
+
+        /**
+         * Төлөгдсөнөөс ЗМС рүү хараахан очоогүй төлөлтүүд. Илгээсэн төлөлтийг дахин илгээвэл DBE1021
+         * ("Шинээр нэмж буй зээлийн төлөлт давхардаж байна") алдаа өгнө.
+         *
+         * Сүүлийн амжилттай илгээлтийн үеийн үлдэгдэл (ACCOUNTBALANCE) мэдэгдэж байвал тэр үед төлөгдсөн гэж
+         * тооцогдсон мөрүүд (afterBalance >= тэр үлдэгдэл) аль хэдийн очсон тул үлдсэнийг нь буцаана. Энэ багана
+         * нэмэгдэхээс өмнөх хуучин бүртгэлд илгээсэн цагаас хойш төлөгдсөнийг авна.
+         */
+        private List<LoanInstallment> unreportedPayments(Account account, List<LoanInstallment> installments,
+                        SainUploadLog lastReported) {
+                List<LoanInstallment> paid = paidInstallments(installments, account.getBalance());
+                if (lastReported == null) {
+                        return paid;
+                }
+                BigDecimal reportedBalance = lastReported.getAccountBalance();
+                if (reportedBalance != null) {
+                        return paid.stream()
+                                        .filter(installment -> installment.getAfterBalance().compareTo(reportedBalance) < 0)
+                                        .collect(Collectors.toList());
+                }
+                LocalDateTime reportedOn = lastReported.getUploadedOn();
+                return paid.stream()
+                                .filter(installment -> reportedOn == null || (paymentTime(installment) != null
+                                                && paymentTime(installment).isAfter(reportedOn)))
+                                .collect(Collectors.toList());
         }
 
         /** TBCUSTOMERS.CLIENTTYPE = "0" бол хуулийн этгээд (CustomerService.CLIENT_TYPE_LEGAL_ENTITY). */
@@ -345,16 +472,13 @@ public class RecentlyDataService {
 
         /** Зээлийн мэдээллийн блок. Иргэн болон хуулийн этгээдийн бүтцэд яг ижил тул хуваалцана. */
         private LoanInformation buildLoanInformation(Account loanAccount, List<LoanInstallment> installments) {
-                boolean closed = loanAccount != null && ACCOUNT_STATUS_CLOSED.equals(loanAccount.getAccountStatus());
+                boolean closed = loanAccount != null && isClosed(loanAccount);
                 LoanInformation loanInformation = loanAccount == null ? null
                                 : LoanInformation.builder()
                                                 .action("add")
                                                 .contractDate(loanAccount.getOpenDate() == null ? null
                                                                 : loanAccount.getOpenDate().toLocalDate())
-                                                // Протокол 7.3: зээлийн дансны дугаар байхгүй бол давхардахгүй код үүсгэнэ гэсэн тул
-                                                // TBACCOUNTS.ContractId хоосон үед дансны дугаарыг ашиглана.
-                                                .contractNo(contractNo(firstNotBlank(loanAccount.getContractId(),
-                                                                loanAccount.getAccountId())))
+                                                .contractNo(contractNo(loanAccount))
                                                 .amountLcy(amount(loanAccount.getAppliedAmount()))
                                                 .balanceLcy(amount(loanAccount.getBalance()))
                                                 .interestBalanceLcy(amount(loanAccount.getInterestBalance()))
@@ -380,9 +504,7 @@ public class RecentlyDataService {
                                                 .status(closed ? loanStatusClosed : loanStatusActive)
                                                 // Протокол 7.24, 7.25: зээл хаах үед л бөглөнө.
                                                 .decideStatus(closed ? loanDecideStatus : null)
-                                                .paidDate(closed ? toLocalDate(loanAccount.getStatusDate() != null
-                                                                ? loanAccount.getStatusDate()
-                                                                : loanAccount.getModifiedOn()) : null)
+                                                .paidDate(closed ? paidDate(loanAccount) : null)
                                                 .loanTransactions(LoanTransactions.builder()
                                                                 .loanScheduleType(loanScheduleType)
                                                                 // Хуваарь өөрчлөгдсөн эсэхийг мэдэх боломжгүй тул 0.
@@ -525,6 +647,24 @@ public class RecentlyDataService {
                                 .build();
         }
 
+        private static boolean isClosed(Account account) {
+                return ACCOUNT_STATUS_CLOSED.equals(account.getAccountStatus());
+        }
+
+        /**
+         * Зээлийн гэрээний дугаар (o_c_loan_contractno) — зээлийг ЗМС-д таних түлхүүр тул add, update хоёрт
+         * яг ижил байх ёстой. Протокол 7.3: зээлийн дансны дугаар байхгүй бол давхардахгүй код үүсгэнэ гэсэн
+         * тул TBACCOUNTS.ContractId хоосон үед дансны дугаарыг ашиглана.
+         */
+        private static String contractNo(Account account) {
+                return contractNo(firstNotBlank(account.getContractId(), account.getAccountId()));
+        }
+
+        /** Протокол 7.25: зээл төлөгдөж дууссан огноо — төлөв өөрчлөгдсөн огноо, байхгүй бол сүүлд өөрчлөгдсөн. */
+        private static LocalDate paidDate(Account account) {
+                return toLocalDate(account.getStatusDate() != null ? account.getStatusDate() : account.getModifiedOn());
+        }
+
         /** ЗМС рүү илгээх үед эх сангаас олдоогүй заавал текст талбарыг "-"-ээр бөглөнө. */
         private static String dashIfBlank(String value) {
                 return value == null || value.isBlank() ? MISSING : value;
@@ -605,24 +745,34 @@ public class RecentlyDataService {
          * хийгдсэн гэж үзнэ. Бүрэн хаагдсан зээлд (balance = 0) бүх мөр төлөгдсөн гэж гарна.
          */
         private List<LoanPayment> toLoanPayments(List<LoanInstallment> installments, BigDecimal currentBalance) {
+                return paidInstallments(installments, currentBalance).stream()
+                                .map(this::toLoanPayment)
+                                .collect(Collectors.toList());
+        }
+
+        private List<LoanInstallment> paidInstallments(List<LoanInstallment> installments, BigDecimal currentBalance) {
                 if (currentBalance == null) {
                         return List.of();
                 }
                 return sortByInstallmentId(installments).stream()
                                 .filter(installment -> installment.getAfterBalance() != null
                                                 && currentBalance.compareTo(installment.getAfterBalance()) <= 0)
-                                .map(this::toLoanPayment)
                                 .collect(Collectors.toList());
+        }
+
+        /**
+         * Протокол 10.2: төлөлт хийгдсэн огноо. Тусдаа багана байхгүй тул мөрийн сүүлийн өөрчлөлтийн хугацааг
+         * (MODIFIEDON) ашиглана.
+         */
+        private static LocalDateTime paymentTime(LoanInstallment loanInstallment) {
+                return loanInstallment.getModifiedOn() != null ? loanInstallment.getModifiedOn()
+                                : loanInstallment.getCreatedOn();
         }
 
         private LoanPayment toLoanPayment(LoanInstallment loanInstallment) {
                 return LoanPayment.builder()
                                 .action("add")
-                                // Протокол 10.2: төлөлт хийгдсэн огноо. Тусдаа багана байхгүй тул мөрийн сүүлийн
-                                // өөрчлөлтийн хугацааг (MODIFIEDON) ашиглана.
-                                .paymentDate(PAYMENT_DATE_FORMAT.format(loanInstallment.getModifiedOn() != null
-                                                ? loanInstallment.getModifiedOn()
-                                                : loanInstallment.getCreatedOn()))
+                                .paymentDate(PAYMENT_DATE_FORMAT.format(paymentTime(loanInstallment)))
                                 .dueDate(loanInstallment.getDueDate() == null ? null
                                                 : loanInstallment.getDueDate().toLocalDate().toString())
                                 .principal(amountText(loanInstallment.getPrincipal()))

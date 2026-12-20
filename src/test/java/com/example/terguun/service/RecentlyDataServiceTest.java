@@ -63,7 +63,7 @@ class RecentlyDataServiceTest {
                 .build()));
         when(accountRepository.findPendingNewLoans(any(), eq("NEW_LOAN"))).thenReturn(List.of(olderLoan, newerLoan));
         when(accountRepository.findPendingClosedLoans(any(), anyString(), anyString())).thenReturn(List.of());
-        when(accountRepository.findPendingRepayments(any(), anyString(), anyString())).thenReturn(List.of());
+        when(accountRepository.findPendingRepayments(any(), anyString())).thenReturn(List.of());
     }
 
     @Test
@@ -89,7 +89,7 @@ class RecentlyDataServiceTest {
         LocalDateTime expected = firstUpload.minusHours(24);
         verify(accountRepository).findPendingNewLoans(expected, "NEW_LOAN");
         verify(accountRepository).findPendingClosedLoans(expected, "C", "CLOSED_LOAN");
-        verify(accountRepository).findPendingRepayments(expected, "A", "REPAYMENT");
+        verify(accountRepository).findPendingRepayments(expected, "A");
     }
 
     @Test
