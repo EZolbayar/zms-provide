@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -39,7 +40,6 @@ import com.example.terguun.exception.ResourceNotFoundException;
 import com.example.terguun.model.Account;
 import com.example.terguun.model.Customer;
 import com.example.terguun.model.LoanInstallment;
-import com.example.terguun.model.SainUploadLog;
 import com.example.terguun.repository.AccountRepository;
 import com.example.terguun.repository.CustomerRepository;
 import com.example.terguun.repository.LoanInstallmentRepository;
@@ -61,6 +61,9 @@ public class RecentlyDataService {
 
         /** ЗМС-ийн зээлийн гэрээний дугаарын хамгийн бага урт. */
         private static final int CONTRACT_NO_MIN_LENGTH = 10;
+
+        /** IN (...) жагсаалтын нэг хэсгийн хэмжээ. SQL Server-ийн 2100 параметрийн хязгаараас доогуур. */
+        static final int IN_CLAUSE_CHUNK = 1000;
 
         /** Мөнгөн дүнгийн 0 утга, таслалаас хойш 2 оронтой. */
         private static final BigDecimal AMOUNT_ZERO = new BigDecimal("0.00");
@@ -127,30 +130,32 @@ public class RecentlyDataService {
         private final SainUploadLogRepository uploadLogRepository;
 
         /**
-         * Нийлүүлэх мэдээллийн нэгдсэн жагсаалт: сүүлийн lookbackHours цагт үүссэн шинэ зээл, хаагдсан
-         * зээл, эргэн төлөлт гурвыг нэг дуудалтаар, төрлөөр нь ялгаж буцаана. Нэг харилцагч өөр өөр
-         * төрлөөр давхар орж болно (ж: шинэ зээл авчихаад тэр дороо төлөлт хийсэн).
+         * Нийлүүлэх мэдээллийн нэгдсэн жагсаалт: ЗМС рүү хараахан илгээгдээгүй шинэ зээл, хаагдсан зээл,
+         * эргэн төлөлт гурвыг нэг дуудалтаар, төрлөөр нь ялгаж буцаана. Мөр бүр нэг дансанд харгалзана:
+         * нэг харилцагч хэд хэдэн зээлээр, мөн өөр өөр төрлөөр давхар орж болно (ж: хоёр шинэ зээл авсан,
+         * эсвэл шинэ зээл авчихаад тэр дороо төлөлт хийсэн).
+         *
+         * Мөр нь амжилттай илгээгдэх хүртэл жагсаалтад үлдэнэ (reportingStart харна уу), тиймээс дэлгэцийг
+         * хэдэн өдөр нээгээгүй ч өөрчлөлт алдагдахгүй.
          *
          * Жагсаалт нь зөвхөн дэлгэцэд харуулах хураангуйг буцаана — ЗМС рүү илгээх бүтэн payload нь
          * хэдэн МБ хүрдэг тул илгээх товч дарахад сонгосон мөрүүд дээр л угсарна (buildForUpload).
-         * Ингэснээр жагсаалт нь дансны 3 шүүлт + харилцагчдыг багцлан татах 1, нийт 4 асуулгаар бүрдэнэ.
          */
         public List<RecentCustomerData> buildForRecentChanges() {
-                LocalDateTime since = LocalDateTime.now().minusHours(lookbackHours);
+                LocalDateTime since = reportingStart();
 
-                List<Account> newAccounts = accountRepository.findByCreatedOnAfter(since);
-                List<Account> closedAccounts = accountRepository.findByModifiedOnAfterAndAccountStatusAndBalance(since,
-                                ACCOUNT_STATUS_CLOSED, BigDecimal.ZERO);
-                List<Account> repaidAccounts = accountRepository.findRepaidAccounts(since, ACCOUNT_STATUS_ACTIVE);
-                log.info("Сүүлийн {} цагийн өөрчлөлт: шинэ={}, хаагдсан={}, эргэн төлөлт={}",
-                                lookbackHours, newAccounts.size(), closedAccounts.size(), repaidAccounts.size());
+                List<Account> newAccounts = accountRepository.findPendingNewLoans(since, ChangeType.NEW_LOAN.name());
+                List<Account> closedAccounts = accountRepository.findPendingClosedLoans(since, ACCOUNT_STATUS_CLOSED,
+                                ChangeType.CLOSED_LOAN.name());
+                List<Account> repaidAccounts = accountRepository.findPendingRepayments(since, ACCOUNT_STATUS_ACTIVE,
+                                ChangeType.REPAYMENT.name());
+                log.info("{}-оос хойшхи илгээгдээгүй өөрчлөлт: шинэ={}, хаагдсан={}, эргэн төлөлт={}",
+                                since, newAccounts.size(), closedAccounts.size(), repaidAccounts.size());
 
-                List<MatchedAccount> matched = new ArrayList<>();
-                matched.addAll(latestAccountPerClient(newAccounts, ChangeType.NEW_LOAN));
-                matched.addAll(latestAccountPerClient(closedAccounts, ChangeType.CLOSED_LOAN));
-                matched.addAll(latestAccountPerClient(repaidAccounts, ChangeType.REPAYMENT));
-
-                List<MatchedAccount> pending = excludeUploaded(matched);
+                List<MatchedAccount> pending = new ArrayList<>();
+                pending.addAll(toMatched(newAccounts, ChangeType.NEW_LOAN));
+                pending.addAll(toMatched(closedAccounts, ChangeType.CLOSED_LOAN));
+                pending.addAll(toMatched(repaidAccounts, ChangeType.REPAYMENT));
 
                 Map<String, Customer> customers = loadCustomers(
                                 pending.stream().map(MatchedAccount::clientId).collect(Collectors.toSet()));
@@ -180,7 +185,7 @@ public class RecentlyDataService {
                                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
                 Map<String, Customer> customers = loadCustomers(clientIds);
-                Map<String, Account> accounts = accountRepository.findAllById(accountIds).stream()
+                Map<String, Account> accounts = inChunks(accountIds, accountRepository::findAllById).stream()
                                 .collect(Collectors.toMap(Account::getAccountId, Function.identity(), (a, b) -> a));
                 Map<String, List<LoanInstallment>> installments = loadInstallments(accountIds);
 
@@ -216,7 +221,8 @@ public class RecentlyDataService {
                 }
 
                 Map<String, Customer> customers = loadCustomers(distinctIds);
-                Map<String, List<Account>> accountsByClient = accountRepository.findByClientIdIn(distinctIds).stream()
+                Map<String, List<Account>> accountsByClient = inChunks(distinctIds, accountRepository::findByClientIdIn)
+                                .stream()
                                 .collect(Collectors.groupingBy(Account::getClientId));
 
                 // Аль данснуудын хуваарь хэрэгтэйг эхлээд тодорхойлоод, дараа нь нэг асуулгаар цуг татна.
@@ -251,57 +257,32 @@ public class RecentlyDataService {
 
 
         /**
-         * ЗМС рүү амжилттай илгээгдсэн мөрүүдийг жагсаалтаас хасна.
+         * Жагсаалтын эхлэх цэг. Өмнө нь "одоогоос lookbackHours цагийн өмнө" байсан тул тэр хугацаанд
+         * илгээгээгүй өөрчлөлт жагсаалтаас бүрмөсөн гарч, ЗМС рүү хэзээ ч очдоггүй байв.
          *
-         * Шинэ зээл, зээл хаах нь нэг удаагийн үйл явдал тул амжилттай илгээгдсэн бол дахин гарахгүй.
-         * Эргэн төлөлт харин давтагддаг тул илгээсэн цагаас хойш данс дахин өөрчлөгдсөн (шинэ төлөлт
-         * орсон) бол дахин жагсаалтад гарч ирнэ.
+         * Одоо эхлэх цэг нь ЗМС рүү анх илгээсэн цагаас lookbackHours-ийн өмнө тогтмол байна: анхны илгээлтийн
+         * үед дэлгэцэд харагдаж байсан бүх мөр болон түүнээс хойшхи бүх өөрчлөлт илгээгдэх хүртэл жагсаалтад
+         * үлдэнэ. Хэзээ ч илгээгээгүй (шинэ суулгасан) үед хуучин шигээ сүүлийн lookbackHours цагийг харуулна —
+         * ингэснээр хуучин бүх зээлээр жагсаалт дүүрэхгүй.
          */
-        private List<MatchedAccount> excludeUploaded(List<MatchedAccount> matched) {
-                if (matched.isEmpty()) {
-                        return matched;
-                }
-                Set<String> accountIds = matched.stream()
-                                .map(row -> row.account().getAccountId())
-                                .collect(Collectors.toCollection(LinkedHashSet::new));
-
-                Map<String, LocalDateTime> lastSuccess = new LinkedHashMap<>();
-                for (SainUploadLog uploadLog : uploadLogRepository.findBySuccessTrueAndAccountIdIn(accountIds)) {
-                        String key = uploadLog.getAccountId() + "|" + uploadLog.getChangeType();
-                        LocalDateTime current = lastSuccess.get(key);
-                        if (current == null || (uploadLog.getUploadedOn() != null
-                                        && uploadLog.getUploadedOn().isAfter(current))) {
-                                lastSuccess.put(key, uploadLog.getUploadedOn());
-                        }
-                }
-                if (lastSuccess.isEmpty()) {
-                        return matched;
-                }
-
-                return matched.stream().filter(row -> {
-                        LocalDateTime uploadedOn = lastSuccess
-                                        .get(row.account().getAccountId() + "|" + row.changeType().name());
-                        if (uploadedOn == null) {
-                                return true;
-                        }
-                        if (row.changeType() != ChangeType.REPAYMENT) {
-                                return false;
-                        }
-                        LocalDateTime modifiedOn = row.account().getModifiedOn();
-                        return modifiedOn != null && modifiedOn.isAfter(uploadedOn);
-                }).collect(Collectors.toList());
+        LocalDateTime reportingStart() {
+                LocalDateTime firstUpload = uploadLogRepository.findFirstUploadedOn();
+                LocalDateTime anchor = firstUpload == null ? LocalDateTime.now() : firstUpload;
+                return anchor.minusHours(lookbackHours);
         }
-        /** Данс бүрийн харилцагчийг нэгтгэж, нэг харилцагчид нэг л мөр (хамгийн сүүлд нээгдсэн данс) үлдээнэ. */
-        private List<MatchedAccount> latestAccountPerClient(List<Account> accounts, ChangeType changeType) {
-                Map<String, Account> latestByClient = new LinkedHashMap<>();
+
+        /**
+         * Данс бүрийг тусдаа мөр болгоно. Нэг харилцагч хугацаандаа хэд хэдэн зээл авсан (эсвэл хаасан,
+         * төлсөн) бол зээл бүр ЗМС рүү тус тусдаа илгээгдэх ёстой. Илгээлтийн бүртгэл болон жагсаалтаас
+         * хасах шүүлт аль аль нь данс + өөрчлөлтийн төрлөөр ажилладаг тул нэгтгэх шаардлагагүй.
+         */
+        private List<MatchedAccount> toMatched(List<Account> accounts, ChangeType changeType) {
+                Map<String, Account> byAccountId = new LinkedHashMap<>();
                 for (Account account : accounts) {
-                        latestByClient.merge(account.getClientId(), account, (current, candidate) -> Comparator
-                                        .comparing(Account::getCreatedOn,
-                                                        Comparator.nullsFirst(Comparator.<LocalDateTime>naturalOrder()))
-                                        .compare(candidate, current) > 0 ? candidate : current);
+                        byAccountId.putIfAbsent(account.getAccountId(), account);
                 }
-                return latestByClient.entrySet().stream()
-                                .map(entry -> new MatchedAccount(changeType, entry.getKey(), entry.getValue()))
+                return byAccountId.values().stream()
+                                .map(account -> new MatchedAccount(changeType, account.getClientId(), account))
                                 .collect(Collectors.toList());
         }
 
@@ -323,17 +304,29 @@ public class RecentlyDataService {
                                 .build();
         }
 
-        private Map<String, Customer> loadCustomers(Iterable<String> clientIds) {
-                return customerRepository.findAllById(clientIds).stream()
+        private Map<String, Customer> loadCustomers(Collection<String> clientIds) {
+                return inChunks(clientIds, customerRepository::findAllById).stream()
                                 .collect(Collectors.toMap(Customer::getCustomerId, Function.identity(), (a, b) -> a));
         }
 
-        private Map<String, List<LoanInstallment>> loadInstallments(Set<String> accountIds) {
-                if (accountIds.isEmpty()) {
-                        return Map.of();
-                }
-                return loanInstallmentRepository.findByAccountIdIn(List.copyOf(accountIds)).stream()
+        private Map<String, List<LoanInstallment>> loadInstallments(Collection<String> accountIds) {
+                return inChunks(accountIds, loanInstallmentRepository::findByAccountIdIn).stream()
                                 .collect(Collectors.groupingBy(LoanInstallment::getAccountId));
+        }
+
+        /**
+         * SQL Server нэг асуулгад 2100-аас олон параметр зөвшөөрдөггүй. Илгээгдээгүй мөрүүд хугацаагаар
+         * хязгаарлагдахгүй хуримтлагдаж болох тул IN (...) асуулгыг IN_CLAUSE_CHUNK хэмжээгээр хэсэглэн
+         * ажиллуулна. null ID-г алгасна.
+         */
+        private static <T> List<T> inChunks(Collection<String> ids, Function<List<String>, List<T>> query) {
+                List<String> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+                List<T> result = new ArrayList<>();
+                for (int from = 0; from < distinct.size(); from += IN_CLAUSE_CHUNK) {
+                        result.addAll(query.apply(distinct.subList(from,
+                                        Math.min(from + IN_CLAUSE_CHUNK, distinct.size()))));
+                }
+                return result;
         }
 
         private Customer requireCustomer(String clientId, Map<String, Customer> customers) {

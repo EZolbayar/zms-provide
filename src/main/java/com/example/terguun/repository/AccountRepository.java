@@ -1,6 +1,5 @@
 package com.example.terguun.repository;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -18,20 +17,40 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     /** Олон харилцагчийн дансыг нэг асуулгаар татна (N+1-ээс сэргийлнэ). */
     List<Account> findByClientIdIn(Collection<String> clientIds);
 
-    /** Шинэ данс: createdOn нь өгөгдсөн цагаас хойш. */
-    List<Account> findByCreatedOnAfter(LocalDateTime createdOn);
+    // Доорх гурван асуулга "Нийлүүлэх мэдээлэл" жагсаалтыг бүрдүүлнэ. Тухайн өөрчлөлтийг (данс + changeType)
+    // ЗМС рүү амжилттай илгээсэн бүртгэл TBSAINUPLOADLOG-д байвал мөр гарахгүй. Илгээгдээгүй мөр нь
+    // хугацаа өнгөрсөн ч жагсаалтад үлдэнэ. Шүүлтийг SQL дотор хийснээр дансны тоо хэчнээн өссөн ч
+    // IN (...) жагсаалт SQL Server-ийн 2100 параметрийн хязгаарт хүрэхгүй.
 
-    /** Хаагдсан данс: modifiedOn нь өгөгдсөн цагаас хойш, төлөв нь өгөгдсөн утга (хаагдсан = "C") бөгөөд үлдэгдэл нь өгөгдсөн утгатай (0). */
-    List<Account> findByModifiedOnAfterAndAccountStatusAndBalance(LocalDateTime modifiedOn, String accountStatus,
-            BigDecimal balance);
+    /** Илгээгээгүй шинэ зээл: createdOn нь since-ээс хойш. */
+    @Query("SELECT a FROM Account a WHERE a.createdOn > :since AND NOT EXISTS ("
+            + "SELECT l.logId FROM SainUploadLog l WHERE l.accountId = a.accountId "
+            + "AND l.changeType = :changeType AND l.success = true)")
+    List<Account> findPendingNewLoans(@Param("since") LocalDateTime since, @Param("changeType") String changeType);
+
+    /** Илгээгээгүй хаагдсан зээл: modifiedOn нь since-ээс хойш, төлөв нь хаагдсан ("C"), үлдэгдэл 0. */
+    @Query("SELECT a FROM Account a WHERE a.modifiedOn > :since AND a.accountStatus = :accountStatus "
+            + "AND a.balance = 0 AND NOT EXISTS ("
+            + "SELECT l.logId FROM SainUploadLog l WHERE l.accountId = a.accountId "
+            + "AND l.changeType = :changeType AND l.success = true)")
+    List<Account> findPendingClosedLoans(@Param("since") LocalDateTime since,
+            @Param("accountStatus") String accountStatus, @Param("changeType") String changeType);
 
     /**
-     * Эргэн төлөлт хийгдсэн данс: modifiedOn нь өгөгдсөн цагаас хойш, данс нээгдсэнийхээ дараа өөрчлөгдсөн
+     * Илгээгээгүй эргэн төлөлт: modifiedOn нь since-ээс хойш, данс нээгдсэнийхээ дараа өөрчлөгдсөн
      * (modifiedOn > createdOn), төлөв нь идэвхтэй бөгөөд үлдэгдэл үлдсэн. Зээл олгосон үеийн анхны бичилт
      * (modifiedOn = createdOn) болон бүрэн хаагдсан зээл энд орохгүй.
+     *
+     * Эргэн төлөлт давтагддаг тул данс сүүлд илгээснээс хойш дахин өөрчлөгдсөн бол мөр дахин гарна.
+     * Харьцуулалтад илгээх үеийн дансны MODIFIEDON (ACCOUNTMODIFIEDON)-ийг ашигладаг: payload угсарсны
+     * дараа, илгээж дуусахаас өмнө орсон төлөлт ингэснээр алдагдахгүй. Хуучин бүртгэлд энэ багана хоосон бол
+     * илгээсэн цагийг (UPLOADEDON) ашиглана.
      */
     @Query("SELECT a FROM Account a WHERE a.modifiedOn > :since AND a.modifiedOn > a.createdOn "
-            + "AND a.accountStatus = :accountStatus AND a.balance > 0")
-    List<Account> findRepaidAccounts(@Param("since") LocalDateTime since,
-            @Param("accountStatus") String accountStatus);
+            + "AND a.accountStatus = :accountStatus AND a.balance > 0 AND NOT EXISTS ("
+            + "SELECT l.logId FROM SainUploadLog l WHERE l.accountId = a.accountId "
+            + "AND l.changeType = :changeType AND l.success = true "
+            + "AND COALESCE(l.accountModifiedOn, l.uploadedOn) >= a.modifiedOn)")
+    List<Account> findPendingRepayments(@Param("since") LocalDateTime since,
+            @Param("accountStatus") String accountStatus, @Param("changeType") String changeType);
 }
