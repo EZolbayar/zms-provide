@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Тестийн лог. Spring Boot classpath дээр log4j2-test.xml олбол log4j2-spring.xml-ийн оронд үүнийг
+    ашигладаг. Ингэснээр тест ажиллуулахад (Maven, IDE аль алинаас) төслийн root дахь log.txt руу
+    бичихгүй, зөвхөн консол руу бичнэ.
+-->
+<Configuration status="WARN">
+    <Appenders>
+        <Console name="Console" target="SYSTEM_OUT">
+            <PatternLayout pattern="%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <Root level="INFO">
+            <AppenderRef ref="Console"/>
+        </Root>
+    </Loggers>
+</Configuration>

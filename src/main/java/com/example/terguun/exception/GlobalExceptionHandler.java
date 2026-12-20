@@ -10,6 +10,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.example.terguun.dto.HttpResponse;
 
@@ -179,6 +180,17 @@ public class GlobalExceptionHandler {
 
         log.info("Response: {}", httpResponse);
         return ResponseEntity.status(status).body(httpResponse);
+    }
+
+    /**
+     * Байхгүй статик файл (ж: frontend-ийн хуучирсан prefetch хүсэлт) эсвэл байхгүй API зам. Дотоод алдаа биш
+     * тул 500 биш 404 буцаана. Stack trace-ийг бичвэл лог файл хурдан дүүрч жинхэнэ алдаа дарагддаг тул
+     * зөвхөн нэг мөр бичнэ. Body хоосон: хүсэлт JSON хүлээгээгүй (ж: .txt) байж болно.
+     */
+    @ExceptionHandler({ NoResourceFoundException.class })
+    public ResponseEntity<Void> handleNoResourceFoundException(NoResourceFoundException exception) {
+        log.warn("Файл олдсонгүй (404): {} /{}", exception.getHttpMethod(), exception.getResourcePath());
+        return ResponseEntity.notFound().build();
     }
 
     @ExceptionHandler({ Exception.class })
