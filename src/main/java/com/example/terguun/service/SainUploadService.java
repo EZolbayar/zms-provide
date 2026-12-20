@@ -18,6 +18,7 @@ import com.example.terguun.dto.sain.EntityUploadRequest;
 import com.example.terguun.model.SainUploadLog;
 import com.example.terguun.repository.SainUploadLogRepository;
 
+import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import tools.jackson.databind.DeserializationFeature;
@@ -47,6 +48,7 @@ public class SainUploadService {
 
     private final SainServiceClient sainServiceClient;
     private final SainUploadLogRepository uploadLogRepository;
+    private final SainTokenService sainTokenService;
 
     private final ObjectMapper sainResponseMapper = JsonMapper.builder()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
@@ -89,9 +91,7 @@ public class SainUploadService {
             String rawBody = null;
             CitizenUploadResponse response;
             try {
-                rawBody = payload.isEntity()
-                        ? sainServiceClient.uploadEntity(entityRequest(patchNumber, payload.entity()))
-                        : sainServiceClient.uploadCitizen(citizenRequest(patchNumber, payload.citizen()));
+                rawBody = send(payload, patchNumber);
                 response = parseResponse(rawBody);
             } catch (Exception ex) {
                 log.error("ЗМС upload амжилтгүй. patchNumber={}, entity={}, body={}, error={}",
@@ -120,6 +120,27 @@ public class SainUploadService {
         log.info("ЗМС upload дууслаа. Нийт={}, амжилтгүй={}, бүртгэл={}",
                 payloads.size(), failureCount, logs.size());
         return responses;
+    }
+
+    /**
+     * Нэг мөрийг илгээнэ. Сайн 401 буцаавал (токены хугацаа дууссан) токеныг хаяж, шинээр нэвтрээд
+     * яг ижил patch_number-ээр нэг удаа дахин оролдоно. 401 үед Сайн хүсэлтийг боловсруулаагүй тул
+     * давхар бүртгэл үүсэхгүй.
+     */
+    private String send(SainUploadPayload payload, String patchNumber) {
+        try {
+            return sendOnce(payload, patchNumber);
+        } catch (FeignException.Unauthorized ex) {
+            log.warn("Сайн 401 буцаалаа, токеныг шинэчлээд дахин илгээнэ. patchNumber={}", patchNumber);
+            sainTokenService.invalidate();
+            return sendOnce(payload, patchNumber);
+        }
+    }
+
+    private String sendOnce(SainUploadPayload payload, String patchNumber) {
+        return payload.isEntity()
+                ? sainServiceClient.uploadEntity(entityRequest(patchNumber, payload.entity()))
+                : sainServiceClient.uploadCitizen(citizenRequest(patchNumber, payload.citizen()));
     }
 
     private SainUploadLog toLog(SainUploadPayload payload, String patchNumber,
