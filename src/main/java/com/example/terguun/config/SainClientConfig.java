@@ -4,6 +4,7 @@ import java.time.Duration;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cloud.openfeign.FeignLoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -22,6 +23,12 @@ public class SainClientConfig {
      @Bean(name = "sainLoggerLevel")
     Logger.Level loggerLevel() {
         return Logger.Level.FULL;
+    }
+
+    /** Authorization толгойг (токеныг) log-д бичихгүй. SainFeignLogger харна уу. */
+    @Bean(name = "sainFeignLoggerFactory")
+    FeignLoggerFactory sainFeignLoggerFactory() {
+        return SainFeignLogger::new;
     }
 
     @Bean(name = "sainErrorDecoder")

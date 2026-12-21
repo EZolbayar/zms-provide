@@ -9,6 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 
@@ -38,6 +39,9 @@ class AccountRepositoryTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private TestEntityManager entityManager;
 
     @Test
     void newLoansStayUntilUploadedSuccessfully() {
@@ -137,6 +141,23 @@ class AccountRepositoryTest {
         saveLog("Y", "NEW_LOAN", false, NOW.minusDays(7), null);
 
         assertThat(logs.findFirstUploadedOn()).isEqualTo(NOW.minusDays(7));
+    }
+
+    /** TBACCOUNTS нь Banker-ийн хүснэгт (@Immutable): entity-г өөрчилж хадгалсан ч санд бичигдэхгүй. */
+    @Test
+    void bankerAccountChangesAreNeverWritten() {
+        insertAccount("I-1", "A", "500", NOW.minusDays(1), NOW.minusDays(1));
+        Account account = accounts.findById("I-1").orElseThrow();
+        account.setBalance(new BigDecimal("1"));
+        account.setAccountStatus("C");
+
+        accounts.saveAndFlush(account);
+        entityManager.clear();
+
+        assertThat(jdbc.queryForObject("SELECT BALANCE FROM TBACCOUNTS WHERE ACCOUNTID = 'I-1'", BigDecimal.class))
+                .isEqualByComparingTo("500");
+        assertThat(jdbc.queryForObject("SELECT ACCOUNTSTATUS FROM TBACCOUNTS WHERE ACCOUNTID = 'I-1'", String.class))
+                .isEqualTo("A");
     }
 
     private static List<String> ids(List<Account> result) {
