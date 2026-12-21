@@ -29,22 +29,6 @@ public class CollateralDetailService {
         return toDto(findEntity(id));
     }
 
-    public CollateralDetailDto create(CollateralDetailDto dto) {
-        CollateralDetail collateralDetail = toEntity(dto);
-        collateralDetail.setSerialId(null);
-        return toDto(collateralDetailRepository.save(collateralDetail));
-    }
-
-    public CollateralDetailDto update(Long id, CollateralDetailDto dto) {
-        CollateralDetail collateralDetail = findEntity(id);
-        CollateralDetail updated = toEntity(dto).toBuilder().serialId(collateralDetail.getSerialId()).build();
-        return toDto(collateralDetailRepository.save(updated));
-    }
-
-    public void delete(Long id) {
-        collateralDetailRepository.delete(findEntity(id));
-    }
-
     private CollateralDetail findEntity(Long id) {
         return collateralDetailRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("CollateralDetail олдсонгүй, id: " + id));
@@ -80,39 +64,6 @@ public class CollateralDetailService {
                 .createdBy(collateralDetail.getCreatedBy())
                 .modifiedOn(collateralDetail.getModifiedOn())
                 .modifiedBy(collateralDetail.getModifiedBy())
-                .build();
-    }
-
-    private CollateralDetail toEntity(CollateralDetailDto dto) {
-        return CollateralDetail.builder()
-                .serialId(dto.getSerialId())
-                .branchId(dto.getBranchId())
-                .clientId(dto.getClientId())
-                .collateralTypeId(dto.getCollateralTypeId())
-                .collateralName(dto.getCollateralName())
-                .registrationId(dto.getRegistrationId())
-                .licenseId(dto.getLicenseId())
-                .registrationOrgName(dto.getRegistrationOrgName())
-                .size(dto.getSize())
-                .location(dto.getLocation())
-                .description(dto.getDescription())
-                .makeDate(dto.getMakeDate())
-                .coFounder(dto.getCoFounder())
-                .coFoundersName(dto.getCoFoundersName())
-                .manufacture(dto.getManufacture())
-                .shaftId(dto.getShaftId())
-                .dedication(dto.getDedication())
-                .mark(dto.getMark())
-                .color(dto.getColor())
-                .valuer(dto.getValuer())
-                .valuedDate(dto.getValuedDate())
-                .collateralValue(dto.getCollateralValue())
-                .marketValue(dto.getMarketValue())
-                .forcedSaleValue(dto.getForcedSaleValue())
-                .createdOn(dto.getCreatedOn())
-                .createdBy(dto.getCreatedBy())
-                .modifiedOn(dto.getModifiedOn())
-                .modifiedBy(dto.getModifiedBy())
                 .build();
     }
 }

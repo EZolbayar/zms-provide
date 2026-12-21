@@ -8,12 +8,16 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.annotations.Immutable;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 @Entity
+// Banker-ийн анхны хүснэгт: ZMS зөвхөн уншина, Hibernate энд UPDATE хийхгүй.
+@Immutable
 @Table(name = "TBUSERS")
 @Data
 @Builder
@@ -29,6 +33,8 @@ public class User {
     private String branchId;
     @Column(name = "USERNAME")
     private String userName;
+    // USERCODE нь нэвтрэх нууц үг: toString()-д орвол log-д гарна.
+    @ToString.Exclude
     @Column(name = "USERCODE")
     private String userCode;
     @Column(name = "ADDRESS")

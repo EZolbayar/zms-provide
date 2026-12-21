@@ -7,6 +7,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 public class Login {
 
@@ -17,6 +18,8 @@ public class Login {
     public static class Request {
         @JsonProperty("userId")
         private String userId;
+        // toString()-д орвол log-д нууц үг гарна.
+        @ToString.Exclude
         @JsonProperty("password")
         private String password;
     }

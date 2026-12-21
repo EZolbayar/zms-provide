@@ -29,23 +29,6 @@ public class AccountService {
         return toDto(findEntity(id));
     }
 
-
-    public AccountDto create(AccountDto dto) {
-        Account account = toEntity(dto);
-        account.setAccountId(null);
-        return toDto(accountRepository.save(account));
-    }
-
-    public AccountDto update(String id, AccountDto dto) {
-        Account account = findEntity(id);
-        Account updated = toEntity(dto).toBuilder().accountId(account.getAccountId()).build();
-        return toDto(accountRepository.save(updated));
-    }
-
-    public void delete(String id) {
-        accountRepository.delete(findEntity(id));
-    }
-
     private Account findEntity(String id) {
         return accountRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Account олдсонгүй, id: " + id));
@@ -97,55 +80,6 @@ public class AccountService {
                 .createdBy(account.getCreatedBy())
                 .modifiedOn(account.getModifiedOn())
                 .modifiedBy(account.getModifiedBy())
-                .build();
-    }
-
-    private Account toEntity(AccountDto dto) {
-        return Account.builder()
-                .accountId(dto.getAccountId())
-                .branchId(dto.getBranchId())
-                .productId(dto.getProductId())
-                .clientId(dto.getClientId())
-                .accountType(dto.getAccountType())
-                .accountStatus(dto.getAccountStatus())
-                .statusDate(dto.getStatusDate())
-                .openDate(dto.getOpenDate())
-                .balance(dto.getBalance())
-                .frozenAmount(dto.getFrozenAmount())
-                .interestRate(dto.getInterestRate())
-                .excessRate(dto.getExcessRate())
-                .term(dto.getTerm())
-                .matureDate(dto.getMatureDate())
-                .contractId(dto.getContractId())
-                .numOwners(dto.getNumOwners())
-                .glPointerId(dto.getGlPointerId())
-                .installmentTypeId(dto.getInstallmentTypeId())
-                .appliedAmount(dto.getAppliedAmount())
-                .sanctionDate(dto.getSanctionDate())
-                .sanctionInfo(dto.getSanctionInfo())
-                .grantedAmount(dto.getGrantedAmount())
-                .grantedBy(dto.getGrantedBy())
-                .disbursedAmount(dto.getDisbursedAmount())
-                .disbursedDate(dto.getDisbursedDate())
-                .cumulativePenPaid(dto.getCumulativePenPaid())
-                .cumulativeIntPaid(dto.getCumulativeIntPaid())
-                .cumulativePriPaid(dto.getCumulativePriPaid())
-                .overduePrincipal(dto.getOverduePrincipal())
-                .overdueDays(dto.getOverdueDays())
-                .accruedPenalty(dto.getAccruedPenalty())
-                .accruedInterest(dto.getAccruedInterest())
-                .intEffDate(dto.getIntEffDate())
-                .interestBalance(dto.getInterestBalance())
-                .penaltyBalance(dto.getPenaltyBalance())
-                .lastTrxDate(dto.getLastTrxDate())
-                .lastSerialId(dto.getLastSerialId())
-                .closeReasonId(dto.getCloseReasonId())
-                .isLocked(dto.getIsLocked())
-                .lockedBy(dto.getLockedBy())
-                .createdOn(dto.getCreatedOn())
-                .createdBy(dto.getCreatedBy())
-                .modifiedOn(dto.getModifiedOn())
-                .modifiedBy(dto.getModifiedBy())
                 .build();
     }
 }
