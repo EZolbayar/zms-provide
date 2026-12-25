@@ -29,23 +29,30 @@ public interface AccountRepository extends JpaRepository<Account, String> {
     List<Account> findPendingNewLoans(@Param("since") LocalDateTime since, @Param("changeType") String changeType);
 
     /**
-     * Илгээгээгүй хаагдсан зээл: modifiedOn нь since-ээс хойш, төлөв нь хаагдсан ("C"), үлдэгдэл 0.
+     * Илгээгээгүй хаагдсан зээл: since-ээс хойш хаагдсан, төлөв нь хаагдсан ("C"), үлдэгдэл 0.
      *
-     * Хаалтыг аль хэдийн ЗМС-д мэдэгдсэн бол мөр гарахгүй: CLOSED_LOAN амжилттай илгээгдсэн, эсвэл данс
-     * хаагдсаны дараа угсарсан өөр төрлийн илгээлт (ж: нээгээд хаасан зээлийг NEW_LOAN-оор бүтнээр нь илгээсэн)
-     * амжилттай болсон. Хаагдсан зээлийг дахин хаах update ЗМС-д DBE1005 алдаа өгч мөр гацна.
+     * Banker-ийн spLoanRepayment зээл хаахдаа STATUSDATE-ийг бичдэг ч MODIFIEDON-ыг хөдөлгөдөггүй (түүнийг
+     * өдөр, сарын хаалт шинэчилдэг) тул хоёуланг нь шалгана.
+     *
+     * Хаалтыг аль хэдийн ЗМС-д мэдэгдсэн бол мөр гарахгүй: CLOSED_LOAN амжилттай илгээгдсэн, эсвэл өөр төрлийн
+     * илгээлт (ж: нээгээд хаасан зээлийг NEW_LOAN-оор бүтнээр нь илгээсэн) 0 үлдэгдэлтэй амжилттай болсон.
+     * ACCOUNTBALANCE хоосон хуучин бүртгэлд MODIFIEDON-оор харьцуулна. Хаагдсан зээлийг дахин хаах update ЗМС-д DBE1005 алдаа өгч мөр гацна.
      */
-    @Query("SELECT a FROM Account a WHERE a.modifiedOn > :since AND a.accountStatus = :accountStatus "
-            + "AND a.balance = 0 AND NOT EXISTS ("
+    @Query("SELECT a FROM Account a WHERE (a.modifiedOn > :since OR a.statusDate > :since) "
+            + "AND a.accountStatus = :accountStatus AND a.balance = 0 AND NOT EXISTS ("
             + "SELECT l.logId FROM SainUploadLog l WHERE l.accountId = a.accountId "
             + "AND l.changeType = :changeType AND l.success = true) AND NOT EXISTS ("
             + "SELECT l.logId FROM SainUploadLog l WHERE l.accountId = a.accountId AND l.success = true "
-            + "AND COALESCE(l.accountModifiedOn, l.uploadedOn) >= a.modifiedOn)")
+            + "AND (l.accountBalance = 0 OR (l.accountBalance IS NULL "
+            + "AND COALESCE(l.accountModifiedOn, l.uploadedOn) >= a.modifiedOn)))")
     List<Account> findPendingClosedLoans(@Param("since") LocalDateTime since,
             @Param("accountStatus") String accountStatus, @Param("changeType") String changeType);
 
     /**
-     * Илгээгээгүй эргэн төлөлт: modifiedOn нь since-ээс хойш, данс нээгдсэнийхээ дараа өөрчлөгдсөн
+     * MODIFIEDON-оор илэрсэн өөрчлөлт. Banker төлөлт бүртгэхдээ MODIFIEDON-ыг хөдөлгөдөггүй тул энэ дангаараа
+     * хангалтгүй: шинэ төлөлтийг RecentlyDataService гүйлгээнээс (LoanRepaymentRepository) нэмж олно.
+     *
+     * Нөхцөл: modifiedOn нь since-ээс хойш, данс нээгдсэнийхээ дараа өөрчлөгдсөн
      * (modifiedOn > createdOn), төлөв нь идэвхтэй бөгөөд үлдэгдэл үлдсэн. Зээл олгосон үеийн анхны бичилт
      * (modifiedOn = createdOn) болон бүрэн хаагдсан зээл энд орохгүй.
      *

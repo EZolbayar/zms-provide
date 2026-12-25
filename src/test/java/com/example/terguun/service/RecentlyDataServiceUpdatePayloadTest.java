@@ -3,16 +3,20 @@ package com.example.terguun.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import com.example.terguun.dto.LoanRepayment;
 import com.example.terguun.dto.RecentUploadItem;
 import com.example.terguun.dto.SainUploadPayload;
 import com.example.terguun.dto.sain.LoanInformation;
@@ -23,6 +27,7 @@ import com.example.terguun.model.SainUploadLog;
 import com.example.terguun.repository.AccountRepository;
 import com.example.terguun.repository.CustomerRepository;
 import com.example.terguun.repository.LoanInstallmentRepository;
+import com.example.terguun.repository.LoanRepaymentRepository;
 import com.example.terguun.repository.SainUploadLogRepository;
 
 import tools.jackson.databind.JsonNode;
@@ -42,6 +47,7 @@ class RecentlyDataServiceUpdatePayloadTest {
     private final CustomerRepository customerRepository = mock(CustomerRepository.class);
     private final AccountRepository accountRepository = mock(AccountRepository.class);
     private final LoanInstallmentRepository loanInstallmentRepository = mock(LoanInstallmentRepository.class);
+    private final LoanRepaymentRepository loanRepaymentRepository = mock(LoanRepaymentRepository.class);
     private final SainUploadLogRepository uploadLogRepository = mock(SainUploadLogRepository.class);
 
     private RecentlyDataService service;
@@ -49,7 +55,7 @@ class RecentlyDataServiceUpdatePayloadTest {
     @BeforeEach
     void setUp() {
         service = new RecentlyDataService(customerRepository, accountRepository, loanInstallmentRepository,
-                uploadLogRepository);
+                loanRepaymentRepository, uploadLogRepository);
         ReflectionTestUtils.setField(service, "loanStatusActive", "01");
         ReflectionTestUtils.setField(service, "loanStatusClosed", "02");
         ReflectionTestUtils.setField(service, "loanDecideStatus", "02");
@@ -61,6 +67,9 @@ class RecentlyDataServiceUpdatePayloadTest {
         when(loanInstallmentRepository.findByAccountIdIn(any())).thenReturn(List.of(
                 installment(1, "900000"), installment(2, "800000"), installment(3, "700000"),
                 installment(4, "600000"), installment(5, "500000")));
+        // Эхний 4 сарыг графикийн өдөр нь төлсөн.
+        givenRepayments(repayment(1, "100000"), repayment(2, "100000"), repayment(3, "100000"),
+                repayment(4, "100000"));
     }
 
     @Test
@@ -213,6 +222,91 @@ class RecentlyDataServiceUpdatePayloadTest {
         assertThat(payloads.get(1).citizen()).isNotNull();
     }
 
+    /** Хэрэглэгчийн log дээр төлбөр бүр 0.00 дүнтэй, зээл олгосон огноотой явж байсан. */
+    @Test
+    void newLoanReportsOriginalScheduleAndRealPayments() {
+        givenAccount(activeLoan("650000"));
+        givenRepayments(repayment(1, "100000"),
+                // 2-р хуваарийг хугацаа хэтрүүлж, торгуультай, хоёр хэсэг төлсөн.
+                new LoanRepayment(ACCOUNT_ID, LocalDate.of(2026, 8, 15), LocalDateTime.of(2026, 8, 16, 9, 30),
+                        new BigDecimal("60000"), new BigDecimal("20000"), new BigDecimal("1500")),
+                new LoanRepayment(ACCOUNT_ID, LocalDate.of(2026, 8, 15), LocalDateTime.of(2026, 8, 16, 9, 30),
+                        new BigDecimal("40000"), BigDecimal.ZERO, BigDecimal.ZERO),
+                // Нэг дор 1.5 хуваарь төлсөн.
+                new LoanRepayment(ACCOUNT_ID, LocalDate.of(2026, 9, 10), LocalDateTime.of(2026, 9, 10, 12, 0),
+                        new BigDecimal("150000"), new BigDecimal("20000"), BigDecimal.ZERO));
+
+        JsonNode transactions = json(buildOne("NEW_LOAN").citizen()).at("/o_c_loan_information/0/o_c_loan_transactions");
+
+        assertThat(texts(transactions.get("o_c_loan_schedule"), "o_c_schedule_principal"))
+                .hasSize(5).containsOnly("100000.00");
+        JsonNode payments = transactions.get("o_c_loan_payment");
+        assertThat(texts(payments, "o_c_payment_principal"))
+                .containsExactly("100000.00", "60000.00", "40000.00", "150000.00");
+        assertThat(texts(payments, "o_c_payment_additional")).containsExactly("0.00", "1500.00", "0.00", "0.00");
+        assertThat(texts(payments, "o_c_payment_due_date"))
+                .containsExactly("2026-07-10", "2026-08-10", "2026-08-10", "2026-09-10");
+        assertThat(texts(payments, "o_c_payment_date")).containsExactly("2026-07-10 11:00:00.000000",
+                "2026-08-15 09:30:00.000000", "2026-08-15 09:30:00.000001", "2026-09-10 12:00:00.000000");
+    }
+
+    /** Үлдэгдэл буураагүй (зөвхөн хүү) төлөлт ч дараагийн илгээлтэд орно. */
+    @Test
+    void interestOnlyPaymentAfterLastUploadIsReported() {
+        givenAccount(activeLoan("600000"));
+        givenRepayments(repayment(4, "100000"), repayment(5, "0"));
+        givenLastUpload(new BigDecimal("600000"), LocalDateTime.of(2026, 10, 20, 0, 0));
+
+        JsonNode payments = json(buildOne("REPAYMENT").update())
+                .at("/o_c_loan_information/0/o_c_loan_transactions/o_c_loan_payment");
+
+        assertThat(texts(payments, "o_c_payment_due_date")).containsExactly("2026-11-10");
+        assertThat(texts(payments, "o_c_payment_interest")).containsExactly("20000.00");
+    }
+
+    /** Banker төлөлт бүртгэхдээ MODIFIEDON-ыг хөдөлгөдөггүй: төлөлтийг гүйлгээнээс нь олж жагсаана. */
+    @Test
+    void listsRepaymentFoundOnlyInTheLedgerUntilItIsReported() {
+        givenAccount(activeLoan("600000"));
+        when(loanRepaymentRepository.findAccountIdsPaidSince(any())).thenReturn(java.util.Set.of(ACCOUNT_ID));
+
+        givenLastUpload(new BigDecimal("700000"), LocalDateTime.of(2026, 9, 20, 0, 0));
+        assertThat(service.buildForRecentChanges()).singleElement()
+                .satisfies(row -> assertThat(row.getChangeType()).isEqualTo("REPAYMENT"));
+
+        givenLastUpload(new BigDecimal("600000"), LocalDateTime.of(2026, 10, 20, 0, 0));
+        assertThat(service.buildForRecentChanges()).isEmpty();
+    }
+
+    /** Дугаараар татахад өөр зээлийн хуваарь, төлөлт нийлэхгүй. */
+    @Test
+    void manualFetchUsesOnlyTheReportedLoansSchedule() {
+        Account older = activeLoan("600000").toBuilder().accountId("OLD").createdOn(OPENED.minusYears(1)).build();
+        when(accountRepository.findByClientIdIn(any())).thenReturn(List.of(older, activeLoan("600000")));
+
+        service.buildForClients(List.of(CLIENT_ID));
+
+        verify(loanInstallmentRepository).findByAccountIdIn(List.of(ACCOUNT_ID));
+        verify(loanRepaymentRepository).findByAccountIdIn(List.of(ACCOUNT_ID));
+    }
+
+    private void givenRepayments(LoanRepayment... repayments) {
+        when(loanRepaymentRepository.findByAccountIdIn(any())).thenReturn(List.of(repayments));
+    }
+
+    /** n-р хуваарийн өдөр 11 цагт хийсэн төлөлт. */
+    private static LoanRepayment repayment(long n, String principal) {
+        LocalDateTime paid = OPENED.plusMonths(n).plusHours(1);
+        return new LoanRepayment(ACCOUNT_ID, paid.toLocalDate(), paid, new BigDecimal(principal),
+                new BigDecimal("20000"), BigDecimal.ZERO);
+    }
+
+    private static List<String> texts(JsonNode array, String field) {
+        List<String> result = new ArrayList<>();
+        array.forEach(node -> result.add(node.get(field).asString()));
+        return result;
+    }
+
     private SainUploadPayload buildOne(String changeType) {
         return service.buildForUpload(List.of(item(changeType))).get(0);
     }
@@ -260,18 +354,20 @@ class RecentlyDataServiceUpdatePayloadTest {
                 .build();
     }
 
-    /** n-р сарын хуваарь: 10-ны өдөр төлөх, төлсөн бол тэр өдрийн 11 цагт мөр өөрчлөгдсөн. */
+    /** n-р сарын хуваарь: 10-ны өдөр төлөх. Төлсөн ч мөрийн огноо өөрчлөгддөггүй. */
     private static LoanInstallment installment(long n, String afterBalance) {
         LocalDateTime due = OPENED.plusMonths(n);
         return LoanInstallment.builder()
                 .accountId(ACCOUNT_ID)
                 .installmentId(n)
                 .dueDate(due)
-                .principal(new BigDecimal("100000"))
+                // Banker төлөгдсөн мөрийн PRINCIPAL-ийг 0 болгодог, анхны дүн нь ORIGINALPRINCIPAL-д үлдэнэ.
+                .principal(BigDecimal.ZERO)
+                .originalPrincipal(new BigDecimal("100000"))
                 .interest(new BigDecimal("20000"))
                 .afterBalance(new BigDecimal(afterBalance))
                 .createdOn(OPENED)
-                .modifiedOn(due.plusHours(1))
+                .modifiedOn(OPENED)
                 .build();
     }
 }

@@ -104,6 +104,23 @@ class AccountRepositoryTest {
         assertThat(ids(accounts.findPendingClosedLoans(SINCE, "C", "CLOSED_LOAN"))).containsExactly("C-AFTER-NEW");
     }
 
+    /** Banker зээл хаахдаа STATUSDATE-ийг л бичдэг: MODIFIEDON хуучин хэвээр, NEW_LOAN-ий үеийнхтэй ижил. */
+    @Test
+    void closureIsListedWhenBankerDidNotTouchModifiedOn() {
+        insertAccount("C-UNTOUCHED", "C", "0", NOW.minusDays(60), NOW.minusDays(50));
+        insertAccount("C-SENT-OPEN", "C", "0", NOW.minusDays(60), NOW.minusDays(20));
+        insertAccount("C-SENT-ZERO", "C", "0", NOW.minusDays(60), NOW.minusDays(20));
+        jdbc.update("UPDATE TBACCOUNTS SET STATUSDATE = ?", NOW.minusDays(3));
+        for (String[] row : new String[][] { { "C-SENT-OPEN", "500" }, { "C-SENT-ZERO", "0" } }) {
+            logs.save(SainUploadLog.builder().accountId(row[0]).clientId("00150").changeType("NEW_LOAN").success(true)
+                    .uploadedOn(NOW.minusDays(10)).accountModifiedOn(NOW.minusDays(20))
+                    .accountBalance(new BigDecimal(row[1])).build());
+        }
+
+        assertThat(ids(accounts.findPendingClosedLoans(SINCE, "C", "CLOSED_LOAN")))
+                .containsExactlyInAnyOrder("C-UNTOUCHED", "C-SENT-OPEN");
+    }
+
     @Test
     void repaymentAlreadyReportedByAFullUploadIsNotListedAgain() {
         insertAccount("R-IN-NEW", "A", "400", NOW.minusDays(20), NOW.minusDays(8));

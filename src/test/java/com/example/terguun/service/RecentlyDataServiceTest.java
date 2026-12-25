@@ -29,6 +29,7 @@ import com.example.terguun.model.Customer;
 import com.example.terguun.repository.AccountRepository;
 import com.example.terguun.repository.CustomerRepository;
 import com.example.terguun.repository.LoanInstallmentRepository;
+import com.example.terguun.repository.LoanRepaymentRepository;
 import com.example.terguun.repository.SainUploadLogRepository;
 
 /**
@@ -53,7 +54,7 @@ class RecentlyDataServiceTest {
     @BeforeEach
     void setUp() {
         service = new RecentlyDataService(customerRepository, accountRepository, loanInstallmentRepository,
-                uploadLogRepository);
+                mock(LoanRepaymentRepository.class), uploadLogRepository);
         ReflectionTestUtils.setField(service, "lookbackHours", 24);
 
         when(customerRepository.findAllById(any())).thenReturn(List.of(Customer.builder()

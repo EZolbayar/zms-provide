@@ -23,6 +23,7 @@ import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import com.example.terguun.dto.LoanRepayment;
 import com.example.terguun.dto.RecentCustomerData;
 import com.example.terguun.dto.RecentCustomerData.ChangeType;
 import com.example.terguun.dto.RecentUploadItem;
@@ -49,6 +50,7 @@ import com.example.terguun.model.SainUploadLog;
 import com.example.terguun.repository.AccountRepository;
 import com.example.terguun.repository.CustomerRepository;
 import com.example.terguun.repository.LoanInstallmentRepository;
+import com.example.terguun.repository.LoanRepaymentRepository;
 import com.example.terguun.repository.SainUploadLogRepository;
 
 import lombok.RequiredArgsConstructor;
@@ -133,6 +135,7 @@ public class RecentlyDataService {
         private final CustomerRepository customerRepository;
         private final AccountRepository accountRepository;
         private final LoanInstallmentRepository loanInstallmentRepository;
+        private final LoanRepaymentRepository loanRepaymentRepository;
         private final SainUploadLogRepository uploadLogRepository;
 
         /**
@@ -153,7 +156,7 @@ public class RecentlyDataService {
                 List<Account> newAccounts = accountRepository.findPendingNewLoans(since, ChangeType.NEW_LOAN.name());
                 List<Account> closedAccounts = accountRepository.findPendingClosedLoans(since, ACCOUNT_STATUS_CLOSED,
                                 ChangeType.CLOSED_LOAN.name());
-                List<Account> repaidAccounts = accountRepository.findPendingRepayments(since, ACCOUNT_STATUS_ACTIVE);
+                List<Account> repaidAccounts = pendingRepayments(since);
                 log.info("{}-оос хойшхи илгээгдээгүй өөрчлөлт: шинэ={}, хаагдсан={}, эргэн төлөлт={}",
                                 since, newAccounts.size(), closedAccounts.size(), repaidAccounts.size());
 
@@ -168,6 +171,32 @@ public class RecentlyDataService {
                 return pending.stream()
                                 .map(row -> toSummary(row, customers.get(row.clientId())))
                                 .collect(Collectors.toList());
+        }
+
+        /**
+         * Илгээгээгүй эргэн төлөлттэй зээлүүд. Banker төлөлт бүртгэхдээ дансны MODIFIEDON-ыг хөдөлгөдөггүй тул
+         * MODIFIEDON-оор илрээгүй төлөлтийг гүйлгээнээс нь нэмж олно. Илгээх үеийнхтэй ижил unreportedPayments
+         * шүүлтийг хэрэглэснээр жагсаалт ба ЗМС рүү явах төлөлт зөрөхгүй.
+         */
+        private List<Account> pendingRepayments(LocalDateTime since) {
+                Map<String, Account> pending = new LinkedHashMap<>();
+                accountRepository.findPendingRepayments(since, ACCOUNT_STATUS_ACTIVE)
+                                .forEach(account -> pending.put(account.getAccountId(), account));
+
+                Set<String> paidIds = new LinkedHashSet<>(loanRepaymentRepository.findAccountIdsPaidSince(since));
+                paidIds.removeAll(pending.keySet());
+                List<Account> paidAccounts = inChunks(paidIds, accountRepository::findAllById).stream()
+                                .filter(account -> ACCOUNT_STATUS_ACTIVE.equals(account.getAccountStatus())
+                                                && zeroIfNull(account.getBalance()).signum() > 0)
+                                .toList();
+                Set<String> activeIds = paidAccounts.stream().map(Account::getAccountId).collect(Collectors.toSet());
+                Map<String, LoanLedger> ledgers = loadLedgers(activeIds);
+                Map<String, SainUploadLog> lastReported = lastSuccessfulUploads(activeIds);
+                paidAccounts.stream()
+                                .filter(account -> !unreportedPayments(account, ledgers.get(account.getAccountId()),
+                                                lastReported.get(account.getAccountId())).isEmpty())
+                                .forEach(account -> pending.put(account.getAccountId(), account));
+                return new ArrayList<>(pending.values());
         }
 
         /**
@@ -196,7 +225,7 @@ public class RecentlyDataService {
                 Map<String, Customer> customers = loadCustomers(clientIds);
                 Map<String, Account> accounts = inChunks(accountIds, accountRepository::findAllById).stream()
                                 .collect(Collectors.toMap(Account::getAccountId, Function.identity(), (a, b) -> a));
-                Map<String, List<LoanInstallment>> installments = loadInstallments(accountIds);
+                Map<String, LoanLedger> ledgers = loadLedgers(accountIds);
                 Set<String> registeredClients = new HashSet<>(
                                 inChunks(clientIds, uploadLogRepository::findRegisteredClientIds));
                 Map<String, SainUploadLog> lastReported = lastSuccessfulUploads(accountIds);
@@ -215,15 +244,15 @@ public class RecentlyDataService {
                                                 item.getChangeType(), customerNotFound(item.getClientId()));
                         }
                         Account loanAccount = accounts.get(item.getAccountId());
-                        List<LoanInstallment> schedule = installments.getOrDefault(item.getAccountId(), List.of());
+                        LoanLedger ledger = ledgers.getOrDefault(item.getAccountId(), LoanLedger.EMPTY);
                         boolean legalEntity = isLegalEntity(customer);
                         Object loanUpdate = loanAccount == null ? null
-                                        : buildLoanForUpdate(item.getChangeType(), loanAccount, schedule,
+                                        : buildLoanForUpdate(item.getChangeType(), loanAccount, ledger,
                                                         newLoansInBatch.contains(item.getAccountId()),
                                                         lastReported.get(item.getAccountId()));
                         return new SainUploadPayload(
-                                        legalEntity ? null : buildCustomerData(customer, loanAccount, schedule, true),
-                                        legalEntity ? buildEntityData(customer, loanAccount, schedule) : null,
+                                        legalEntity ? null : buildCustomerData(customer, loanAccount, ledger, true),
+                                        legalEntity ? buildEntityData(customer, loanAccount, ledger) : null,
                                         loanUpdate == null ? null : buildCustomerUpdate(customer, legalEntity, loanUpdate),
                                         registeredClients.contains(item.getClientId()),
                                         item.getClientId(),
@@ -273,10 +302,10 @@ public class RecentlyDataService {
          * Хаалт, төлөлтийг жагсаалтын төрлөөр биш дансны одоогийн төлвөөр сонгоно: жагсаалтад "эргэн төлөлт"
          * гэж гарсан зээл илгээх үед бүрэн хаагдсан байж болно.
          */
-        private Object buildLoanForUpdate(String changeType, Account account, List<LoanInstallment> installments,
+        private Object buildLoanForUpdate(String changeType, Account account, LoanLedger ledger,
                         boolean newLoanInBatch, SainUploadLog lastReported) {
                 if (ChangeType.NEW_LOAN.name().equals(changeType)) {
-                        return buildLoanInformation(account, installments);
+                        return buildLoanInformation(account, ledger);
                 }
                 if (isClosed(account)) {
                         return LoanUpdate.builder()
@@ -294,9 +323,7 @@ public class RecentlyDataService {
                                         .build();
                 }
                 List<LoanPayment> payments = newLoanInBatch ? List.of()
-                                : unreportedPayments(account, installments, lastReported).stream()
-                                                .map(this::toLoanPayment)
-                                                .collect(Collectors.toList());
+                                : unreportedPayments(account, ledger, lastReported);
                 return LoanUpdate.builder()
                                 .action(LoanUpdate.ACTION)
                                 .contractNo(contractNo(account))
@@ -312,30 +339,25 @@ public class RecentlyDataService {
         }
 
         /**
-         * Төлөгдсөнөөс ЗМС рүү хараахан очоогүй төлөлтүүд. Илгээсэн төлөлтийг дахин илгээвэл DBE1021
-         * ("Шинээр нэмж буй зээлийн төлөлт давхардаж байна") алдаа өгнө.
+         * ЗМС рүү хараахан очоогүй төлөлтүүд. Илгээсэн төлөлтийг дахин илгээвэл DBE1021 ("Шинээр нэмж буй
+         * зээлийн төлөлт давхардаж байна") алдаа өгнө.
          *
-         * Сүүлийн амжилттай илгээлтийн үеийн үлдэгдэл (ACCOUNTBALANCE) мэдэгдэж байвал тэр үед төлөгдсөн гэж
-         * тооцогдсон мөрүүд (afterBalance >= тэр үлдэгдэл) аль хэдийн очсон тул үлдсэнийг нь буцаана. Энэ багана
-         * нэмэгдэхээс өмнөх хуучин бүртгэлд илгээсэн цагаас хойш төлөгдсөнийг авна.
+         * Сүүлийн амжилттай илгээлтээс хойш бүртгэгдсэн, эсвэл үлдэгдлийг тухайн үеийнхээс (ACCOUNTBALANCE)
+         * доош буулгасан төлөлт шинэ гэж тооцогдоно. Хоёр дахь нөхцөл нь payload угсарсны дараа, илгээж
+         * дуусахаас өмнө орсон төлөлтийг алдахгүй. Хуучин бүртгэлд ACCOUNTBALANCE хоосон байж болно.
          */
-        private List<LoanInstallment> unreportedPayments(Account account, List<LoanInstallment> installments,
-                        SainUploadLog lastReported) {
-                List<LoanInstallment> paid = paidInstallments(installments, account.getBalance());
-                if (lastReported == null) {
-                        return paid;
+        private List<LoanPayment> unreportedPayments(Account account, LoanLedger ledger, SainUploadLog lastReported) {
+                List<AppliedRepayment> applied = applyRepayments(account, ledger);
+                if (lastReported != null && lastReported.getUploadedOn() != null) {
+                        LocalDateTime reportedOn = lastReported.getUploadedOn();
+                        BigDecimal reportedBalance = lastReported.getAccountBalance();
+                        applied = applied.stream()
+                                        .filter(row -> row.recordedOn().isAfter(reportedOn)
+                                                        || (reportedBalance != null && row.repayment().principal().signum() > 0
+                                                                        && row.balanceAfter().compareTo(reportedBalance) < 0))
+                                        .toList();
                 }
-                BigDecimal reportedBalance = lastReported.getAccountBalance();
-                if (reportedBalance != null) {
-                        return paid.stream()
-                                        .filter(installment -> installment.getAfterBalance().compareTo(reportedBalance) < 0)
-                                        .collect(Collectors.toList());
-                }
-                LocalDateTime reportedOn = lastReported.getUploadedOn();
-                return paid.stream()
-                                .filter(installment -> reportedOn == null || (paymentTime(installment) != null
-                                                && paymentTime(installment).isAfter(reportedOn)))
-                                .collect(Collectors.toList());
+                return applied.stream().map(this::toLoanPayment).collect(Collectors.toList());
         }
 
         /** TBCUSTOMERS.CLIENTTYPE = "0" бол хуулийн этгээд (CustomerService.CLIENT_TYPE_LEGAL_ENTITY). */
@@ -358,33 +380,26 @@ public class RecentlyDataService {
                                 .stream()
                                 .collect(Collectors.groupingBy(Account::getClientId));
 
-                // Аль данснуудын хуваарь хэрэгтэйг эхлээд тодорхойлоод, дараа нь нэг асуулгаар цуг татна.
-                Map<String, List<Account>> scheduleAccountsByClient = new LinkedHashMap<>();
-                Set<String> scheduleAccountIds = new LinkedHashSet<>();
+                // Аль зээлийг илгээхээ эхлээд тодорхойлоод, дараа нь хуваарь, төлөлтийг нь цуг татна.
+                Map<String, Account> loanByClient = new LinkedHashMap<>();
                 for (String clientId : distinctIds) {
                         List<Account> accounts = accountsByClient.getOrDefault(clientId, List.of());
                         List<Account> activeAccounts = accounts.stream()
                                         .filter(account -> ACCOUNT_STATUS_ACTIVE.equals(account.getAccountStatus()))
                                         .collect(Collectors.toList());
-                        List<Account> scheduleAccounts = activeAccounts.isEmpty()
-                                        ? latestAccount(accounts).map(List::of).orElse(List.of())
-                                        : activeAccounts;
-                        scheduleAccountsByClient.put(clientId, scheduleAccounts);
-                        scheduleAccounts.forEach(account -> scheduleAccountIds.add(account.getAccountId()));
+                        latestAccount(activeAccounts.isEmpty() ? accounts : activeAccounts)
+                                        .ifPresent(account -> loanByClient.put(clientId, account));
                 }
-                Map<String, List<LoanInstallment>> installments = loadInstallments(scheduleAccountIds);
+                Map<String, LoanLedger> ledgers = loadLedgers(loanByClient.values().stream()
+                                .map(Account::getAccountId).collect(Collectors.toSet()));
 
                 return distinctIds.stream().map(clientId -> {
-                        List<Account> accounts = accountsByClient.getOrDefault(clientId, List.of());
-                        List<Account> scheduleAccounts = scheduleAccountsByClient.getOrDefault(clientId, List.of());
-                        Account loanAccount = latestAccount(scheduleAccounts).orElse(null);
-                        List<LoanInstallment> clientInstallments = scheduleAccounts.stream()
-                                        .flatMap(account -> installments
-                                                        .getOrDefault(account.getAccountId(), List.<LoanInstallment>of())
-                                                        .stream())
-                                        .collect(Collectors.toList());
-                        return buildCustomerData(requireCustomer(clientId, customers), loanAccount, clientInstallments,
-                                        !accounts.isEmpty());
+                        // Зөвхөн илгээж буй зээлийн хуваарь: өөр зээлийнхийг нэг гэрээнд нийлүүлж болохгүй.
+                        Account loanAccount = loanByClient.get(clientId);
+                        LoanLedger ledger = loanAccount == null ? LoanLedger.EMPTY
+                                        : ledgers.getOrDefault(loanAccount.getAccountId(), LoanLedger.EMPTY);
+                        return buildCustomerData(requireCustomer(clientId, customers), loanAccount, ledger,
+                                        loanAccount != null);
                 }).collect(Collectors.toList());
         }
 
@@ -442,9 +457,17 @@ public class RecentlyDataService {
                                 .collect(Collectors.toMap(Customer::getCustomerId, Function.identity(), (a, b) -> a));
         }
 
-        private Map<String, List<LoanInstallment>> loadInstallments(Collection<String> accountIds) {
-                return inChunks(accountIds, loanInstallmentRepository::findByAccountIdIn).stream()
+        private Map<String, LoanLedger> loadLedgers(Collection<String> accountIds) {
+                Map<String, List<LoanInstallment>> installments = inChunks(accountIds,
+                                loanInstallmentRepository::findByAccountIdIn).stream()
                                 .collect(Collectors.groupingBy(LoanInstallment::getAccountId));
+                Map<String, List<LoanRepayment>> repayments = inChunks(accountIds,
+                                loanRepaymentRepository::findByAccountIdIn).stream()
+                                .collect(Collectors.groupingBy(LoanRepayment::accountId));
+                return accountIds.stream().filter(Objects::nonNull).distinct()
+                                .collect(Collectors.toMap(Function.identity(),
+                                                id -> new LoanLedger(installments.getOrDefault(id, List.of()),
+                                                                repayments.getOrDefault(id, List.of()))));
         }
 
         /**
@@ -481,7 +504,7 @@ public class RecentlyDataService {
 
 
         /** Зээлийн мэдээллийн блок. Иргэн болон хуулийн этгээдийн бүтцэд яг ижил тул хуваалцана. */
-        private LoanInformation buildLoanInformation(Account loanAccount, List<LoanInstallment> installments) {
+        private LoanInformation buildLoanInformation(Account loanAccount, LoanLedger ledger) {
                 boolean closed = loanAccount != null && isClosed(loanAccount);
                 LoanInformation loanInformation = loanAccount == null ? null
                                 : LoanInformation.builder()
@@ -519,11 +542,12 @@ public class RecentlyDataService {
                                                                 .loanScheduleType(loanScheduleType)
                                                                 // Хуваарь өөрчлөгдсөн эсэхийг мэдэх боломжгүй тул 0.
                                                                 .loanScheduleStatus("0")
-                                                                .loanSchedule(sortByInstallmentId(installments).stream()
+                                                                .loanSchedule(sortByInstallmentId(ledger.installments()).stream()
                                                                                 .map(this::toLoanSchedule)
                                                                                 .collect(Collectors.toList()))
-                                                                .loanPayment(toLoanPayments(installments,
-                                                                                loanAccount.getBalance()))
+                                                                .loanPayment(applyRepayments(loanAccount, ledger).stream()
+                                                                                .map(this::toLoanPayment)
+                                                                                .collect(Collectors.toList()))
                                                                 .build())
                                                 .build();
                 return loanInformation;
@@ -538,9 +562,9 @@ public class RecentlyDataService {
          * тохиргоо/хоосон утгаар явна — ЗМС-д илгээхээс өмнө эдгээрийг эх сандаа нэмэх шаардлагатай.
          */
         private EntityData buildEntityData(Customer customer, Account loanAccount,
-                        List<LoanInstallment> installments) {
+                        LoanLedger ledger) {
 
-                LoanInformation loanInformation = buildLoanInformation(loanAccount, installments);
+                LoanInformation loanInformation = buildLoanInformation(loanAccount, ledger);
 
                 return EntityData.builder()
                                 .action("add")
@@ -602,13 +626,13 @@ public class RecentlyDataService {
          * ЗМС рүү илгээх нэг харилцагчийн payload.
          *
          * @param loanAccount  зээлийн мэдээлэлд ашиглах данс, байхгүй бол null.
-         * @param installments уг зээлийн хуваарийн мөрүүд.
+         * @param ledger       уг зээлийн хуваарь ба бодит төлөлтүүд.
          * @param hasAccounts  харилцагчид ямар нэг данс байгаа эсэх (o_c_customer_bank_relation-д хэрэгтэй).
          */
         private CustomerData buildCustomerData(Customer customer, Account loanAccount,
-                        List<LoanInstallment> installments, boolean hasAccounts) {
+                        LoanLedger ledger, boolean hasAccounts) {
 
-                LoanInformation loanInformation = buildLoanInformation(loanAccount, installments);
+                LoanInformation loanInformation = buildLoanInformation(loanAccount, ledger);
 
                 return CustomerData.builder()
                                 .action("add")
@@ -729,12 +753,18 @@ public class RecentlyDataService {
                 return second;
         }
 
+        /**
+         * PRINCIPAL нь төлөгдөхөөр 0 болж буурдаг үлдэгдэл төлбөр тул хуваарийн анхны дүн ORIGINALPRINCIPAL-ийг
+         * илгээнэ.
+         */
         private LoanSchedule toLoanSchedule(LoanInstallment loanInstallment) {
                 return LoanSchedule.builder()
                                 .action("add")
                                 .dueDate(loanInstallment.getDueDate() == null ? null
                                                 : loanInstallment.getDueDate().toLocalDate().toString())
-                                .principal(amountText(loanInstallment.getPrincipal()))
+                                .principal(amountText(loanInstallment.getOriginalPrincipal() != null
+                                                ? loanInstallment.getOriginalPrincipal()
+                                                : loanInstallment.getPrincipal()))
                                 .interest(amountText(loanInstallment.getInterest()))
                                 .additional("0.00")
                                 .balance(amountText(loanInstallment.getAfterBalance()))
@@ -750,45 +780,80 @@ public class RecentlyDataService {
         }
 
         /**
-         * Төлөгдсөн хуваарийн мөрүүд. Төлөлт хийгдэхэд TBACCOUNTS.balance буурдаг тул дансны одоогийн
-         * үлдэгдэл нь хуваарийн мөрийн дараах үлдэгдлээс (afterBalance) бага буюу тэнцүү бол уг төлөлт
-         * хийгдсэн гэж үзнэ. Бүрэн хаагдсан зээлд (balance = 0) бүх мөр төлөгдсөн гэж гарна.
+         * Бодит төлөлтүүдийг он цагийн дарааллаар, тус бүрийн дараах үлдэгдэл, хамаарах хуваарийн хамт буцаана.
+         * Үлдэгдлийг дансны одоогийн үлдэгдлээс ухрааж тооцно.
          */
-        private List<LoanPayment> toLoanPayments(List<LoanInstallment> installments, BigDecimal currentBalance) {
-                return paidInstallments(installments, currentBalance).stream()
-                                .map(this::toLoanPayment)
-                                .collect(Collectors.toList());
-        }
+        private List<AppliedRepayment> applyRepayments(Account account, LoanLedger ledger) {
+                List<LoanRepayment> repayments = ledger.repayments().stream()
+                                .sorted(Comparator.comparing(LoanRepayment::paidAt))
+                                .toList();
+                List<LoanInstallment> schedule = sortByInstallmentId(ledger.installments());
+                BigDecimal balance = repayments.stream().map(LoanRepayment::principal)
+                                .reduce(zeroIfNull(account.getBalance()), BigDecimal::add);
 
-        private List<LoanInstallment> paidInstallments(List<LoanInstallment> installments, BigDecimal currentBalance) {
-                if (currentBalance == null) {
-                        return List.of();
+                List<AppliedRepayment> result = new ArrayList<>(repayments.size());
+                LocalDateTime previous = null;
+                for (LoanRepayment repayment : repayments) {
+                        LocalDateTime paidAt = repayment.paidAt();
+                        if (previous != null && !paidAt.isAfter(previous)) {
+                                // ЗМС төлөлтийг огноогоор нь ялгадаг тул яг ижил цагтайг ялгаатай болгоно.
+                                paidAt = previous.plusNanos(1000);
+                        }
+                        previous = paidAt;
+                        LocalDate dueDate = dueDateOf(repayment, balance, schedule);
+                        balance = balance.subtract(repayment.principal());
+                        result.add(new AppliedRepayment(repayment, paidAt, dueDate, balance));
                 }
-                return sortByInstallmentId(installments).stream()
-                                .filter(installment -> installment.getAfterBalance() != null
-                                                && currentBalance.compareTo(installment.getAfterBalance()) <= 0)
-                                .collect(Collectors.toList());
+                return result;
         }
 
         /**
-         * Протокол 10.2: төлөлт хийгдсэн огноо. Тусдаа багана байхгүй тул мөрийн сүүлийн өөрчлөлтийн хугацааг
-         * (MODIFIEDON) ашиглана.
+         * Протокол 10.3: төлөлт графикийн аль өдрийнхөд хамаарах. Төлөхийн өмнөх үлдэгдлээр хараахан бүрэн
+         * төлөгдөөгүй эхний хуваарь. Үндсэн төлбөргүй (зөвхөн хүүтэй) хуваарийг үлдэгдлээр ялгах боломжгүй тул
+         * төлсөн өдрөөс хойшхи хамгийн ойрыг нь авна.
          */
-        private static LocalDateTime paymentTime(LoanInstallment loanInstallment) {
-                return loanInstallment.getModifiedOn() != null ? loanInstallment.getModifiedOn()
-                                : loanInstallment.getCreatedOn();
+        private static LocalDate dueDateOf(LoanRepayment repayment, BigDecimal balanceBefore,
+                        List<LoanInstallment> schedule) {
+                LoanInstallment last = null;
+                for (LoanInstallment installment : schedule) {
+                        if (installment.getDueDate() == null || installment.getAfterBalance() == null) {
+                                continue;
+                        }
+                        last = installment;
+                        int remaining = installment.getAfterBalance().compareTo(balanceBefore);
+                        boolean interestOnly = remaining == 0
+                                        && zeroIfNull(installment.getOriginalPrincipal()).signum() == 0
+                                        && !installment.getDueDate().toLocalDate().isBefore(repayment.paidOn());
+                        if (remaining < 0 || interestOnly) {
+                                break;
+                        }
+                }
+                return last == null ? repayment.paidOn() : last.getDueDate().toLocalDate();
         }
 
-        private LoanPayment toLoanPayment(LoanInstallment loanInstallment) {
+        private LoanPayment toLoanPayment(AppliedRepayment applied) {
                 return LoanPayment.builder()
                                 .action("add")
-                                .paymentDate(PAYMENT_DATE_FORMAT.format(paymentTime(loanInstallment)))
-                                .dueDate(loanInstallment.getDueDate() == null ? null
-                                                : loanInstallment.getDueDate().toLocalDate().toString())
-                                .principal(amountText(loanInstallment.getPrincipal()))
-                                .interest(amountText(loanInstallment.getInterest()))
-                                .additional("0.00")
+                                .paymentDate(PAYMENT_DATE_FORMAT.format(applied.paidAt()))
+                                .dueDate(applied.dueDate().toString())
+                                .principal(amountText(applied.repayment().principal()))
+                                .interest(amountText(applied.repayment().interest()))
+                                // Протоколд торгуулийн тусдаа талбар байхгүй тул "бусад нэмэлт төлбөр"-т орно.
+                                .additional(amountText(applied.repayment().penalty()))
                                 .build();
+        }
+
+        /** Нэг зээлийн хуваарь ба Banker-т бүртгэгдсэн бодит төлөлтүүд. */
+        private record LoanLedger(List<LoanInstallment> installments, List<LoanRepayment> repayments) {
+                static final LoanLedger EMPTY = new LoanLedger(List.of(), List.of());
+        }
+
+        /** Бодит төлөлт, ЗМС рүү явах цаг, хамаарах графикийн өдөр, төлөлтийн дараах үлдэгдлийн хамт. */
+        private record AppliedRepayment(LoanRepayment repayment, LocalDateTime paidAt, LocalDate dueDate,
+                        BigDecimal balanceAfter) {
+                LocalDateTime recordedOn() {
+                        return repayment.createdOn() == null ? paidAt : repayment.createdOn();
+                }
         }
 
         /** Шүүлтэд таарсан данс, түүний харилцагч, ямар өөрчлөлтийн улмаас таарсан төрөл. */
