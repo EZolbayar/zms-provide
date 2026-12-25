@@ -41,31 +41,39 @@ private String action;
     private List<String> relatedCustomerIndexes;
  
     @JsonProperty("o_c_loan_amount_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal amountLcy;
  
     @JsonProperty("o_c_loan_amount_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal amountFcy;
  
     @JsonProperty("o_c_loan_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal balanceLcy;
  
     @JsonProperty("o_c_loan_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal balanceFcy;
  
     @JsonProperty("o_c_loan_interest_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal interestBalanceLcy;
  
     @JsonProperty("o_c_loan_interest_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal interestBalanceFcy;
  
     @JsonProperty("o_c_loan_additional_interest_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal additionalInterestBalanceLcy;
  
     @JsonProperty("o_c_loan_additional_interest_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal additionalInterestBalanceFcy;
  
     @JsonProperty("o_c_loan_currency_rate")
-    @JsonSerialize(nullsUsing = DashIfNullSerializer.class)
+    @JsonSerialize(using = AmountSerializer.class, nullsUsing = DashIfNullSerializer.class)
     private BigDecimal currencyRate;
  
     @JsonProperty("o_c_loan_loan_provenance")
@@ -78,6 +86,7 @@ private String action;
     private Integer numOfBonds;
  
     @JsonProperty("o_c_loan_bond_unit_price")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal bondUnitPrice;
  
     @JsonProperty("o_c_loan_starteddate")
@@ -106,15 +115,19 @@ private String action;
     private String sector;
  
     @JsonProperty("o_c_loan_interest_rate")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal interestRate;
  
     @JsonProperty("o_c_loan_additional_interest_rate")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal additionalInterestRate;
  
     @JsonProperty("o_c_loan_commission")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal commission;
  
     @JsonProperty("o_c_loan_fee")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal fee;
  
     @JsonProperty("o_c_loan_class")

@@ -10,6 +10,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 /**
  * ЗМС-д бүртгэлтэй зээлийн өөрчлөлт (o_c_loan_information, action = update). Зээлийг гэрээний дугаараар
@@ -33,21 +34,27 @@ public class LoanUpdate {
     private String contractNo;
 
     @JsonProperty("o_c_loan_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal balanceLcy;
 
     @JsonProperty("o_c_loan_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal balanceFcy;
 
     @JsonProperty("o_c_loan_interest_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal interestBalanceLcy;
 
     @JsonProperty("o_c_loan_interest_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal interestBalanceFcy;
 
     @JsonProperty("o_c_loan_additional_interest_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal additionalInterestBalanceLcy;
 
     @JsonProperty("o_c_loan_additional_interest_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal additionalInterestBalanceFcy;
 
     @JsonProperty("o_c_loan_status")

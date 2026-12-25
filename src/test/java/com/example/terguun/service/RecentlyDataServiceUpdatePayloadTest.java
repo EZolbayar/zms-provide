@@ -77,12 +77,12 @@ class RecentlyDataServiceUpdatePayloadTest {
                  "o_c_loan_information": [{
                      "action": "update",
                      "o_c_loan_contractno": "4700001100",
-                     "o_c_loan_balance_lcy": 0.00,
-                     "o_c_loan_balance_fcy": 0.00,
-                     "o_c_loan_interest_balance_lcy": 0.00,
-                     "o_c_loan_interest_balance_fcy": 0.00,
-                     "o_c_loan_additional_interest_balance_lcy": 0.00,
-                     "o_c_loan_additional_interest_balance_fcy": 0.00,
+                     "o_c_loan_balance_lcy": "0.00",
+                     "o_c_loan_balance_fcy": "0.00",
+                     "o_c_loan_interest_balance_lcy": "0.00",
+                     "o_c_loan_interest_balance_fcy": "0.00",
+                     "o_c_loan_additional_interest_balance_lcy": "0.00",
+                     "o_c_loan_additional_interest_balance_fcy": "0.00",
                      "o_c_loan_status": "02",
                      "o_c_loan_decide_status": "02",
                      "o_c_loan_paiddate": "2026-12-16"}]}
@@ -103,12 +103,12 @@ class RecentlyDataServiceUpdatePayloadTest {
                  "o_c_loan_information": [{
                      "action": "update",
                      "o_c_loan_contractno": "4700001100",
-                     "o_c_loan_balance_lcy": 600000.00,
-                     "o_c_loan_balance_fcy": 0.00,
-                     "o_c_loan_interest_balance_lcy": 1500.00,
-                     "o_c_loan_interest_balance_fcy": 0.00,
-                     "o_c_loan_additional_interest_balance_lcy": 0.00,
-                     "o_c_loan_additional_interest_balance_fcy": 0.00,
+                     "o_c_loan_balance_lcy": "600000.00",
+                     "o_c_loan_balance_fcy": "0.00",
+                     "o_c_loan_interest_balance_lcy": "1500.00",
+                     "o_c_loan_interest_balance_fcy": "0.00",
+                     "o_c_loan_additional_interest_balance_lcy": "0.00",
+                     "o_c_loan_additional_interest_balance_fcy": "0.00",
                      "o_c_loan_transactions": {"o_c_loan_payment": [
                          {"action": "add", "o_c_payment_date": "2026-09-10 11:00:00.000000",
                           "o_c_payment_due_date": "2026-09-10", "o_c_payment_principal": "100000.00",
@@ -139,7 +139,7 @@ class RecentlyDataServiceUpdatePayloadTest {
         List<SainUploadPayload> payloads = service.buildForUpload(List.of(item("NEW_LOAN"), item("REPAYMENT")));
 
         JsonNode repaymentLoan = json(payloads.get(1).update()).at("/o_c_loan_information/0");
-        assertThat(repaymentLoan.get("o_c_loan_balance_lcy").decimalValue()).isEqualByComparingTo("600000");
+        assertThat(repaymentLoan.get("o_c_loan_balance_lcy").asString()).isEqualTo("600000.00");
         assertThat(repaymentLoan.has("o_c_loan_transactions")).isFalse();
     }
 
@@ -196,6 +196,21 @@ class RecentlyDataServiceUpdatePayloadTest {
         assertThat(payload.customerRegistered()).isFalse();
         assertThat(payload.canUpdate()).isTrue();
         assertThat(payload.accountBalance()).isEqualByComparingTo("600000");
+    }
+
+    @Test
+    void missingCustomerFailsOnlyItsOwnRow() {
+        givenAccount(activeLoan("600000"));
+        RecentUploadItem missing = RecentUploadItem.builder().clientId("00994").accountId("42000310")
+                .changeType("NEW_LOAN").build();
+
+        List<SainUploadPayload> payloads = service.buildForUpload(List.of(missing, item("REPAYMENT")));
+
+        assertThat(payloads).hasSize(2);
+        assertThat(payloads.get(0).buildError()).contains("00994");
+        assertThat(payloads.get(0).accountId()).isEqualTo("42000310");
+        assertThat(payloads.get(1).buildError()).isNull();
+        assertThat(payloads.get(1).citizen()).isNotNull();
     }
 
     private SainUploadPayload buildOne(String changeType) {

@@ -140,6 +140,25 @@ class SainUploadServiceTest {
         assertThat(sentCustomers(2)).containsExactly(first.citizen(), second.citizen());
     }
 
+    @Test
+    void rowThatCouldNotBeBuiltIsLoggedAsFailedWithoutStoppingTheOthers() {
+        when(client.uploadCitizen(any())).thenReturn(OK_BODY);
+        SainUploadPayload first = payload("00150", "47000011", false);
+        SainUploadPayload broken = SainUploadPayload.failed("00994", "42000310", "NEW_LOAN", "Харилцагч олдсонгүй, id: 00994");
+        SainUploadPayload last = payload("00151", "47000013", false);
+
+        List<CitizenUploadResponse> responses = service.upload(List.of(first, broken, last), "admin");
+
+        assertThat(responses).extracting(CitizenUploadResponse::getSuccess).containsExactly(true, false, true);
+        assertThat(responses.get(1).getErrors()).containsExactly("Харилцагч олдсонгүй, id: 00994");
+        assertThat(sentCustomers(2)).containsExactly(first.citizen(), last.citizen());
+        assertThat(savedLogs().get(1)).satisfies(log -> {
+            assertThat(log.getSuccess()).isFalse();
+            assertThat(log.getAccountId()).isEqualTo("42000310");
+            assertThat(log.getErrorMessage()).isEqualTo("Харилцагч олдсонгүй, id: 00994");
+        });
+    }
+
     /** Сайн рүү илгээсэн customer_data-ийн ганц элементүүд, илгээсэн дарааллаар. */
     private List<Object> sentCustomers(int expectedCalls) {
         ArgumentCaptor<CitizenUploadRequest> requests = ArgumentCaptor.forClass(CitizenUploadRequest.class);
@@ -168,7 +187,8 @@ class SainUploadServiceTest {
                 "REPAYMENT",
                 "1",
                 LocalDateTime.of(2026, 12, 16, 9, 40),
-                new BigDecimal("600000"));
+                new BigDecimal("600000"),
+                null);
     }
 
     private List<CitizenUploadResponse> uploadOne() {

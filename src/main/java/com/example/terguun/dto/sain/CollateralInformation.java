@@ -10,6 +10,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import tools.jackson.databind.annotation.JsonSerialize;
  
 @Data
 @Builder(toBuilder = true)
@@ -38,9 +39,11 @@ public class CollateralInformation {
     private LocalDate valuationDate;
  
     @JsonProperty("o_c_coll_value")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal value;
  
     @JsonProperty("o_c_coll_max_value")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal maxValue;
  
     @JsonProperty("o_c_coll_address")

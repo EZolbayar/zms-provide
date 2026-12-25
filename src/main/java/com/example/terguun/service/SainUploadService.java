@@ -138,6 +138,13 @@ public class SainUploadService {
 
     /** Шинэ patch_number-ээр нэг удаа илгээнэ. Алдаа гарвал амжилтгүй хариу болгоно (exception шидэхгүй). */
     private Attempt attempt(SainUploadPayload payload, boolean asUpdate) {
+        if (payload.buildError() != null) {
+            log.warn("Мөрийг илгээсэнгүй: {}, данс={}", payload.buildError(), payload.accountId());
+            return new Attempt(null, CitizenUploadResponse.builder()
+                    .success(false)
+                    .errors(new String[] { payload.buildError() })
+                    .build());
+        }
         String patchNumber = String.valueOf(PATCH_SEQUENCE.incrementAndGet());
         String rawBody = null;
         try {
@@ -191,7 +198,7 @@ public class SainUploadService {
                 .accountId(payload.accountId())
                 .changeType(payload.changeType())
                 .customerType(payload.customerType())
-                .endpoint(payload.isEntity() ? entityPath : citizenPath)
+                .endpoint(payload.buildError() != null ? null : payload.isEntity() ? entityPath : citizenPath)
                 .patchNumber(patchNumber)
                 .success(success)
                 .errorMessage(errors == null || errors.length() <= MAX_ERROR_LENGTH ? errors : errors.substring(0, MAX_ERROR_LENGTH))

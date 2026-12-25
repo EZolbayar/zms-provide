@@ -12,6 +12,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import tools.jackson.databind.annotation.JsonSerialize;
  
 @Data
 @Builder(toBuilder = true)
@@ -36,9 +37,11 @@ public class LoanLineData {
     private String type;
  
     @JsonProperty("o_c_loanline_amount_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal amountLcy;
  
     @JsonProperty("o_c_loanline_amount_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal amountFcy;
  
     @JsonProperty("o_c_loanline_starteddate")
@@ -52,24 +55,29 @@ public class LoanLineData {
     private String currency;
  
     @JsonProperty("o_c_loanline_currency_rate")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal currencyRate;
  
     @JsonProperty("o_c_loanline_sector")
     private String sector;
  
     @JsonProperty("o_c_loanline_interest_rate")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal interestRate;
  
     @JsonProperty("o_c_loanline_commitment_interest_rate")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal commitmentInterestRate;
  
     @JsonProperty("o_c_loanline_description")
     private String description;
  
     @JsonProperty("o_c_loanline_balance_lcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal balanceLcy;
  
     @JsonProperty("o_c_loanline_balance_fcy")
+    @JsonSerialize(using = AmountSerializer.class)
     private BigDecimal balanceFcy;
  
     @JsonProperty("o_c_loanline_paiddate")

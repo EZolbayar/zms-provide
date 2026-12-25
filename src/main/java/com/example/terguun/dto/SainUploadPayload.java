@@ -21,6 +21,8 @@ import com.example.terguun.dto.sain.EntityData;
  * @param customerRegistered өмнө нь ЗМС рүү амжилттай илгээгдсэн харилцагч эсэх (TBSAINUPLOADLOG-оос).
  * @param accountBalance     илгээх үеийн TBACCOUNTS.BALANCE. Дараагийн илгээлтэд аль төлөлт шинэ болохыг
  *                           эндээс тооцно.
+ * @param buildError         payload угсарч чадаагүй шалтгаан (ж: харилцагч бүртгэлгүй). Ийм мөрийг ЗМС рүү илгээхгүй,
+ *                           зөвхөн амжилтгүй гэж бүртгэнэ. Хэвийн мөрөнд null.
  */
 public record SainUploadPayload(
         CustomerData citizen,
@@ -32,11 +34,18 @@ public record SainUploadPayload(
         String changeType,
         String customerType,
         LocalDateTime accountModifiedOn,
-        BigDecimal accountBalance) {
+        BigDecimal accountBalance,
+        String buildError) {
 
     /** Гараар татаж илгээх урсгалд (POST /api/upload-citizen) таних мэдээлэл байхгүй. */
     public static SainUploadPayload ofCitizen(CustomerData citizen) {
-        return new SainUploadPayload(citizen, null, null, false, null, null, null, null, null, null);
+        return new SainUploadPayload(citizen, null, null, false, null, null, null, null, null, null, null);
+    }
+
+    /** Илгээх боломжгүй мөр: багцын бусад мөрийг зогсоохгүйгээр шалтгааныг нь хариунд буцаана. */
+    public static SainUploadPayload failed(String clientId, String accountId, String changeType, String buildError) {
+        return new SainUploadPayload(null, null, null, false, clientId, accountId, changeType, null, null, null,
+                buildError);
     }
 
     public boolean isEntity() {

@@ -208,7 +208,12 @@ public class RecentlyDataService {
                                 .collect(Collectors.toSet());
 
                 return items.stream().map(item -> {
-                        Customer customer = requireCustomer(item.getClientId(), customers);
+                        Customer customer = customers.get(item.getClientId());
+                        if (customer == null) {
+                                // Нэг мөрөөс болж багцын бусад мөр илгээгдэхгүй үлдэх ёсгүй.
+                                return SainUploadPayload.failed(item.getClientId(), item.getAccountId(),
+                                                item.getChangeType(), customerNotFound(item.getClientId()));
+                        }
                         Account loanAccount = accounts.get(item.getAccountId());
                         List<LoanInstallment> schedule = installments.getOrDefault(item.getAccountId(), List.of());
                         boolean legalEntity = isLegalEntity(customer);
@@ -226,7 +231,8 @@ public class RecentlyDataService {
                                         item.getChangeType(),
                                         customer.getClientType(),
                                         loanAccount == null ? null : loanAccount.getModifiedOn(),
-                                        loanAccount == null ? null : loanAccount.getBalance());
+                                        loanAccount == null ? null : loanAccount.getBalance(),
+                                        null);
                 }).collect(Collectors.toList());
         }
 
@@ -459,9 +465,13 @@ public class RecentlyDataService {
         private Customer requireCustomer(String clientId, Map<String, Customer> customers) {
                 Customer customer = customers.get(clientId);
                 if (customer == null) {
-                        throw new ResourceNotFoundException("Харилцагч олдсонгүй, id: " + clientId);
+                        throw new ResourceNotFoundException(customerNotFound(clientId));
                 }
                 return customer;
+        }
+
+        private static String customerNotFound(String clientId) {
+                return "Харилцагч олдсонгүй, id: " + clientId;
         }
 
         private Optional<Account> latestAccount(List<Account> accounts) {
