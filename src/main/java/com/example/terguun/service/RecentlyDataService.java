@@ -42,7 +42,6 @@ import com.example.terguun.dto.sain.LoanTransactionsUpdate;
 import com.example.terguun.dto.sain.LoanUpdate;
 import com.example.terguun.dto.sain.OrgCeo;
 import com.example.terguun.dto.sain.OrgRate;
-import com.example.terguun.exception.ResourceNotFoundException;
 import com.example.terguun.model.Account;
 import com.example.terguun.model.Customer;
 import com.example.terguun.model.LoanInstallment;
@@ -251,7 +250,7 @@ public class RecentlyDataService {
                                                         newLoansInBatch.contains(item.getAccountId()),
                                                         lastReported.get(item.getAccountId()));
                         return new SainUploadPayload(
-                                        legalEntity ? null : buildCustomerData(customer, loanAccount, ledger, true),
+                                        legalEntity ? null : buildCustomerData(customer, loanAccount, ledger),
                                         legalEntity ? buildEntityData(customer, loanAccount, ledger) : null,
                                         loanUpdate == null ? null : buildCustomerUpdate(customer, legalEntity, loanUpdate),
                                         registeredClients.contains(item.getClientId()),
@@ -366,43 +365,46 @@ public class RecentlyDataService {
         }
 
         /**
-         * Харилцагчийн дугаараар (POST /api/send-data) гараар татах. Өөрчлөлтийн төрөл хамаарахгүй тул
-         * идэвхтэй данснуудаас, тэдгээр байхгүй бол хамгийн сүүлд нээгдсэн дансыг сонгоно.
+         * Харилцагчийн дугаараар (POST /api/send-data) гараар татах. Харилцагч бүрийн идэвхтэй зээлүүдээс, тэдгээр
+         * байхгүй бол бүх зээлээс нь хамгийн сүүлд нээгдсэнийг сонгоно. Зээлгүй харилцагч хариунд орохгүй.
+         *
+         * Жагсаалттай ижил мөр буцааж, ижил замаар (buildForUpload) илгээнэ. Өмнө нь бүтэн payload-ыг дэлгэц рүү
+         * буцаагаад үргэлж add-аар илгээдэг байсан тул ЗМС-д бүртгэлтэй зээлдэгч RTE1000 алдаа өгч гацдаг,
+         * логт харилцагч, данс нь бичигддэггүй байв.
          */
-        public List<CustomerData> buildForClients(List<String> clientIds) {
+        public List<RecentCustomerData> findByClients(List<String> clientIds) {
                 List<String> distinctIds = clientIds.stream().distinct().collect(Collectors.toList());
-                if (distinctIds.isEmpty()) {
-                        return List.of();
-                }
-
-                Map<String, Customer> customers = loadCustomers(distinctIds);
                 Map<String, List<Account>> accountsByClient = inChunks(distinctIds, accountRepository::findByClientIdIn)
                                 .stream()
                                 .collect(Collectors.groupingBy(Account::getClientId));
 
-                // Аль зээлийг илгээхээ эхлээд тодорхойлоод, дараа нь хуваарь, төлөлтийг нь цуг татна.
-                Map<String, Account> loanByClient = new LinkedHashMap<>();
+                List<Account> loans = new ArrayList<>();
                 for (String clientId : distinctIds) {
                         List<Account> accounts = accountsByClient.getOrDefault(clientId, List.of());
                         List<Account> activeAccounts = accounts.stream()
                                         .filter(account -> ACCOUNT_STATUS_ACTIVE.equals(account.getAccountStatus()))
                                         .collect(Collectors.toList());
-                        latestAccount(activeAccounts.isEmpty() ? accounts : activeAccounts)
-                                        .ifPresent(account -> loanByClient.put(clientId, account));
+                        latestAccount(activeAccounts.isEmpty() ? accounts : activeAccounts).ifPresent(loans::add);
                 }
-                Map<String, LoanLedger> ledgers = loadLedgers(loanByClient.values().stream()
-                                .map(Account::getAccountId).collect(Collectors.toSet()));
+                Map<String, Customer> customers = loadCustomers(distinctIds);
+                Set<String> reportedLoans = lastSuccessfulUploads(
+                                loans.stream().map(Account::getAccountId).collect(Collectors.toSet())).keySet();
 
-                return distinctIds.stream().map(clientId -> {
-                        // Зөвхөн илгээж буй зээлийн хуваарь: өөр зээлийнхийг нэг гэрээнд нийлүүлж болохгүй.
-                        Account loanAccount = loanByClient.get(clientId);
-                        LoanLedger ledger = loanAccount == null ? LoanLedger.EMPTY
-                                        : ledgers.getOrDefault(loanAccount.getAccountId(), LoanLedger.EMPTY);
-                        return buildCustomerData(requireCustomer(clientId, customers), loanAccount, ledger,
-                                        loanAccount != null);
-                }).collect(Collectors.toList());
+                return loans.stream()
+                                .map(loan -> new MatchedAccount(
+                                                manualChangeType(loan, reportedLoans.contains(loan.getAccountId())),
+                                                loan.getClientId(), loan))
+                                .map(row -> toSummary(row, customers.get(row.clientId())))
+                                .collect(Collectors.toList());
         }
 
+        /** ЗМС рүү амжилттай илгээж байгаагүй зээлийг бүтнээр нь, бусдыг одоогийн төлвөөр нь илгээнэ. */
+        private static ChangeType manualChangeType(Account loan, boolean reported) {
+                if (!reported) {
+                        return ChangeType.NEW_LOAN;
+                }
+                return isClosed(loan) ? ChangeType.CLOSED_LOAN : ChangeType.REPAYMENT;
+        }
 
         /**
          * Жагсаалтын эхлэх цэг. Өмнө нь "одоогоос lookbackHours цагийн өмнө" байсан тул тэр хугацаанд
@@ -483,14 +485,6 @@ public class RecentlyDataService {
                                         Math.min(from + IN_CLAUSE_CHUNK, distinct.size()))));
                 }
                 return result;
-        }
-
-        private Customer requireCustomer(String clientId, Map<String, Customer> customers) {
-                Customer customer = customers.get(clientId);
-                if (customer == null) {
-                        throw new ResourceNotFoundException(customerNotFound(clientId));
-                }
-                return customer;
         }
 
         private static String customerNotFound(String clientId) {
@@ -630,7 +624,7 @@ public class RecentlyDataService {
          * @param hasAccounts  харилцагчид ямар нэг данс байгаа эсэх (o_c_customer_bank_relation-д хэрэгтэй).
          */
         private CustomerData buildCustomerData(Customer customer, Account loanAccount,
-                        LoanLedger ledger, boolean hasAccounts) {
+                        LoanLedger ledger) {
 
                 LoanInformation loanInformation = buildLoanInformation(loanAccount, ledger);
 
@@ -657,7 +651,7 @@ public class RecentlyDataService {
                                 .loanInformation(loanInformation == null ? null : List.of(loanInformation))
                                 .bankRelation(CustomerBankRelation.builder()
                                                 .action("add")
-                                                .relation(hasAccounts ? customerBankRelation : null)
+                                                .relation(customerBankRelation)
                                                 .build())
                                 .build();
         }

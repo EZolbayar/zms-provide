@@ -17,7 +17,7 @@ import com.example.terguun.dto.sain.EntityData;
  * илгээх үедээ шийднэ: ЗМС-д бүртгэлтэй гэдэг нь мэдэгдэж байвал update, үгүй бол add, add нь RTE1000
  * ("Тухайн зээлдэгч бүртгэгдсэн байна") буцаавал update.
  *
- * @param update             бүртгэлтэй зээлдэгчид илгээх хэлбэр. Гараар татсан урсгалд null (зөвхөн add).
+ * @param update             бүртгэлтэй зээлдэгчид илгээх хэлбэр. Данс олдоогүй бол null (зөвхөн add).
  * @param customerRegistered өмнө нь ЗМС рүү амжилттай илгээгдсэн харилцагч эсэх (TBSAINUPLOADLOG-оос).
  * @param accountBalance     илгээх үеийн TBACCOUNTS.BALANCE. Дараагийн илгээлтэд аль төлөлт шинэ болохыг
  *                           эндээс тооцно.
@@ -36,11 +36,6 @@ public record SainUploadPayload(
         LocalDateTime accountModifiedOn,
         BigDecimal accountBalance,
         String buildError) {
-
-    /** Гараар татаж илгээх урсгалд (POST /api/upload-citizen) таних мэдээлэл байхгүй. */
-    public static SainUploadPayload ofCitizen(CustomerData citizen) {
-        return new SainUploadPayload(citizen, null, null, false, null, null, null, null, null, null, null);
-    }
 
     /** Илгээх боломжгүй мөр: багцын бусад мөрийг зогсоохгүйгээр шалтгааныг нь хариунд буцаана. */
     public static SainUploadPayload failed(String clientId, String accountId, String changeType, String buildError) {

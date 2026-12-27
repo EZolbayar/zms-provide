@@ -22,9 +22,7 @@ import com.example.terguun.dto.Login;
 import com.example.terguun.dto.RecentCustomerData;
 import com.example.terguun.dto.RecentUploadItem;
 import com.example.terguun.dto.UploadLogDto;
-import com.example.terguun.dto.UploadRequest;
 import com.example.terguun.dto.sain.CitizenUploadResponse;
-import com.example.terguun.dto.sain.CustomerData;
 import com.example.terguun.model.AddressMapping;
 import com.example.terguun.service.AccountService;
 import com.example.terguun.service.AddressMappingService;
@@ -75,10 +73,11 @@ public class ApiController {
         return ResponseEntity.ok(HttpResponse.success(recentlyDataService.buildForRecentChanges()));
     }
 
+    /** Харилцагчийн дугаараар гараар татах. Мөрүүдийг жагсаалттай адил /send-data/upload-оор илгээнэ. */
     @PostMapping("/send-data")
-    public ResponseEntity<HttpResponse<List<CustomerData>>> getCitizenUploadForClients(
+    public ResponseEntity<HttpResponse<List<RecentCustomerData>>> getLoansForClients(
             @RequestBody List<String> clientIds) {
-        return ResponseEntity.ok(HttpResponse.success(recentlyDataService.buildForClients(clientIds)));
+        return ResponseEntity.ok(HttpResponse.success(recentlyDataService.findByClients(clientIds)));
     }
 
     /**
@@ -133,13 +132,4 @@ public class ApiController {
             @RequestHeader(value = "X-User-Id", required = false) String userId) {
         return ResponseEntity.ok(HttpResponse.success(customerService.update(customerId, request, userId)));
     }
-
-    @PostMapping("/upload-sain")
-    public ResponseEntity<HttpResponse<List<CitizenUploadResponse>>> uploadCitizen(@RequestBody UploadRequest request) {
-
-        List<CitizenUploadResponse> response = sainUploadService.uploadCitizenData(request.getData());
-
-        return ResponseEntity.ok(HttpResponse.success(response));
-    }
-
 }

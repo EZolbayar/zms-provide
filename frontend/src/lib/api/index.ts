@@ -4,7 +4,7 @@ export * from "./types";
 
 import { login, logout } from "./auth";
 import { getAccounts } from "./accounts";
-import { getRecentChanges, uploadRecentChanges, getCustomersForClients, uploadCitizen } from "./citizen";
+import { getRecentChanges, uploadRecentChanges, getLoansForClients } from "./citizen";
 import { createCustomer, getAddressMapping, getCustomer, getCustomers, updateCustomer } from "./customers";
 import { getUploadLogs } from "./uploadLogs";
 
@@ -15,8 +15,7 @@ export const api = {
     accounts: getAccounts,
     recentChanges: getRecentChanges,
     uploadRecentChanges,
-    customersForClients: getCustomersForClients,
-    uploadCitizen,
+    loansForClients: getLoansForClients,
     customers: getCustomers,
     customer: getCustomer,
     createCustomer,

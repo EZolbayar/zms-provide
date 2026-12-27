@@ -16,7 +16,6 @@ import com.example.terguun.client.SainServiceClient;
 import com.example.terguun.dto.SainUploadPayload;
 import com.example.terguun.dto.sain.CitizenUploadRequest;
 import com.example.terguun.dto.sain.CitizenUploadResponse;
-import com.example.terguun.dto.sain.CustomerData;
 import com.example.terguun.dto.sain.EntityUploadRequest;
 import com.example.terguun.model.SainUploadLog;
 import com.example.terguun.repository.SainUploadLogRepository;
@@ -71,11 +70,6 @@ public class SainUploadService {
 
     @Value("${data.provider.branch}")
     private String dataProviderBranch;
-
-    /** Зөвхөн иргэний мэдээлэл илгээх (POST /api/upload-citizen). */
-    public List<CitizenUploadResponse> uploadCitizenData(List<CustomerData> requests) {
-        return upload(requests.stream().map(SainUploadPayload::ofCitizen).toList(), null);
-    }
 
     /**
      * Холимог жагсаалтыг төрлөөр нь зөв сувагт илгээнэ. Хариунууд нь оролтын дарааллатай яг таарч

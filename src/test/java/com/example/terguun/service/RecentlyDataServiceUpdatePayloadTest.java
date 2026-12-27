@@ -278,16 +278,31 @@ class RecentlyDataServiceUpdatePayloadTest {
         assertThat(service.buildForRecentChanges()).isEmpty();
     }
 
-    /** Дугаараар татахад өөр зээлийн хуваарь, төлөлт нийлэхгүй. */
+    /** Дугаараар татсан мөр жагсаалтын замаар явна: RTE1000 гарвал update болгох мэдээлэл нь бэлэн байна. */
     @Test
-    void manualFetchUsesOnlyTheReportedLoansSchedule() {
+    void manualFetchReturnsTheLatestActiveLoanAsAnUploadableRow() {
         Account older = activeLoan("600000").toBuilder().accountId("OLD").createdOn(OPENED.minusYears(1)).build();
         when(accountRepository.findByClientIdIn(any())).thenReturn(List.of(older, activeLoan("600000")));
+        givenAccount(activeLoan("600000"));
 
-        service.buildForClients(List.of(CLIENT_ID));
+        assertThat(service.findByClients(List.of(CLIENT_ID, "99999"))).singleElement().satisfies(row -> {
+            assertThat(row.getAccountId()).isEqualTo(ACCOUNT_ID);
+            assertThat(row.getClientId()).isEqualTo(CLIENT_ID);
+            assertThat(row.getChangeType()).isEqualTo("NEW_LOAN");
+            assertThat(buildOne(row.getChangeType()).canUpdate()).isTrue();
+        });
+    }
 
-        verify(loanInstallmentRepository).findByAccountIdIn(List.of(ACCOUNT_ID));
-        verify(loanRepaymentRepository).findByAccountIdIn(List.of(ACCOUNT_ID));
+    @Test
+    void manualFetchOfAReportedLoanSendsOnlyItsCurrentState() {
+        givenLastUpload(new BigDecimal("700000"), LocalDateTime.of(2026, 9, 20, 0, 0));
+
+        when(accountRepository.findByClientIdIn(any())).thenReturn(List.of(activeLoan("600000")));
+        assertThat(service.findByClients(List.of(CLIENT_ID)).get(0).getChangeType()).isEqualTo("REPAYMENT");
+
+        when(accountRepository.findByClientIdIn(any()))
+                .thenReturn(List.of(activeLoan("0").toBuilder().accountStatus("C").build()));
+        assertThat(service.findByClients(List.of(CLIENT_ID)).get(0).getChangeType()).isEqualTo("CLOSED_LOAN");
     }
 
     private void givenRepayments(LoanRepayment... repayments) {

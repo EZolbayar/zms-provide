@@ -1,15 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, CHANGE_TYPE_LABELS, type ChangeType, type CustomerData, type RecentCustomerChange, type UploadResult } from "@/lib/api";
+import { api, CHANGE_TYPE_LABELS, type ChangeType, type RecentCustomerChange, type UploadResult } from "@/lib/api";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Notice } from "@/components/ui/Notice";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAsyncAction } from "@/hooks/useAsyncAction";
-
-function customerLabel(customer: CustomerData) {
-    return customer.o_c_customer_name || customer.c_lastname || customer.o_c_regnum || "Тодорхойгүй";
-}
 
 /** Мөрийн давтагдашгүй түлхүүр: нэг харилцагч өөр төрлөөр давхар орж болох тул төрөл + данс. */
 function changeKey(change: RecentCustomerChange, index: number) {
@@ -33,7 +29,7 @@ export default function CitizenUploadPage() {
     const [selectedRecent, setSelectedRecent] = useState<string[]>([]);
     const [recentResults, setRecentResults] = useState<Record<string, UploadResult>>({});
     const [clientIdsInput, setClientIdsInput] = useState("");
-    const [customers, setCustomers] = useState<CustomerData[]>([]);
+    const [customers, setCustomers] = useState<RecentCustomerChange[]>([]);
     const [selected, setSelected] = useState<string[]>([]);
     const [results, setResults] = useState<Record<string, UploadResult>>({});
     const { busy: recentBusy, message: recentMessage, isError: recentIsError, setMessage: setRecentMessage, run: runRecent } = useAsyncAction();
@@ -109,35 +105,48 @@ export default function CitizenUploadPage() {
                 setMessage("Хайх харилцагчийн дугаарыг таслалаар ялгаж оруулна уу.");
                 return;
             }
-            const found = await api.customersForClients(clientIds);
+            const found = await api.loansForClients(clientIds);
             setCustomers(found);
-            setSelected(found.map((customer) => customer.o_c_regnum ?? "").filter(Boolean));
+            setSelected(found.map((change, index) => changeKey(change, index)));
             setResults({});
-            setMessage(`${found.length} харилцагчийн мэдээлэл ачааллаа.`);
+            const missing = clientIds.filter((id) => !found.some((change) => change.clientId === id));
+            setMessage(
+                `${found.length} харилцагчийн мэдээлэл ачааллаа.` +
+                    (missing.length > 0 ? ` Зээл олдсонгүй: ${missing.join(", ")}.` : "")
+            );
         });
 
     const uploadSelected = () =>
         void run(async () => {
-            const toUpload = customers.filter((customer) => selected.includes(customer.o_c_regnum ?? ""));
+            const toUpload = customers
+                .map((change, index) => ({ change, key: changeKey(change, index) }))
+                .filter(({ key }) => selected.includes(key));
             if (toUpload.length === 0) return;
-            const uploadResults = await api.uploadCitizen(toUpload);
+            const uploadResults = await api.uploadRecentChanges(
+                toUpload.map(({ change }) => ({ clientId: change.clientId, accountId: change.accountId, changeType: change.changeType })),
+                user?.userId
+            );
             setResults((current) => {
                 const next = { ...current };
-                toUpload.forEach((customer, index) => {
-                    const regnum = customer.o_c_regnum ?? "";
-                    if (regnum) next[regnum] = uploadResults[index];
+                toUpload.forEach(({ key }, index) => {
+                    next[key] = uploadResults[index];
                 });
                 return next;
             });
+            // Амжилттай мөрийг дахин дарж давхар илгээхээс сэргийлж сонголтоос хасна.
+            const sent = toUpload.filter((_, index) => uploadResults[index].success).map(({ key }) => key);
+            setSelected((current) => current.filter((key) => !sent.includes(key)));
             setMessage(
-                uploadResults.every((item) => item.success)
+                sent.length === uploadResults.length
                     ? `${uploadResults.length} харилцагчийн мэдээллийг Сайн систем рүү амжилттай илгээлээ.`
                     : "Зарим мэдээллийг илгээх явцад алдаа гарлаа."
             );
+            // Ижил зээл дээд жагсаалтад байсан бол хасагдана.
+            if (sent.length > 0) loadRecentChanges();
         });
 
-    const toggle = (regnum: string) =>
-        setSelected((current) => (current.includes(regnum) ? current.filter((id) => id !== regnum) : [...current, regnum]));
+    const toggle = (key: string) =>
+        setSelected((current) => (current.includes(key) ? current.filter((id) => id !== key) : [...current, key]));
 
     return (
         <>
@@ -263,6 +272,7 @@ export default function CitizenUploadPage() {
                         <thead>
                             <tr>
                                 <th />
+                                <th>Төрөл</th>
                                 <th>Нэр</th>
                                 <th>Регистр</th>
                                 <th>Утас</th>
@@ -272,24 +282,29 @@ export default function CitizenUploadPage() {
                         </thead>
                         <tbody>
                             {customers.length > 0 ? (
-                                customers.map((customer, index) => {
-                                    const regnum = customer.o_c_regnum ?? String(index);
-                                    const result = results[regnum];
+                                customers.map((change, index) => {
+                                    const key = changeKey(change, index);
+                                    const result = results[key];
                                     return (
-                                        <tr key={regnum}>
+                                        <tr key={key}>
                                             <td>
                                                 <input
                                                     className="row-checkbox"
                                                     type="checkbox"
-                                                    checked={selected.includes(regnum)}
-                                                    onChange={() => toggle(regnum)}
-                                                    aria-label={`${regnum} сонгох`}
+                                                    checked={selected.includes(key)}
+                                                    onChange={() => toggle(key)}
+                                                    aria-label={`${change.regnum ?? change.accountId} сонгох`}
                                                 />
                                             </td>
-                                            <td>{customerLabel(customer)}</td>
-                                            <td>{regnum}</td>
-                                            <td>{customer.o_c_phone ?? "—"}</td>
-                                            <td className="amount">{Number(customer.o_c_loan_information?.[0]?.o_c_loan_balance_lcy ?? 0).toLocaleString("en-US")}</td>
+                                            <td>
+                                                <span className={`change-tag change-${change.changeType.toLowerCase()}`}>
+                                                    {CHANGE_TYPE_LABELS[change.changeType] ?? change.changeType}
+                                                </span>
+                                            </td>
+                                            <td>{change.customerName ?? "—"}</td>
+                                            <td>{change.regnum ?? "—"}</td>
+                                            <td>{change.phone ?? "—"}</td>
+                                            <td className="amount">{Number(change.balance ?? 0).toLocaleString("en-US")}</td>
                                             <td>
                                                 {result ? (
                                                     <span className={`status${result.success ? "" : " status-muted"}`}>
@@ -303,7 +318,7 @@ export default function CitizenUploadPage() {
                                     );
                                 })
                             ) : (
-                                <tr><td className="empty-state" colSpan={6}>Харилцагчийн дугаараар хайлт хийнэ үү.</td></tr>
+                                <tr><td className="empty-state" colSpan={7}>Харилцагчийн дугаараар хайлт хийнэ үү.</td></tr>
                             )}
                         </tbody>
                     </table>

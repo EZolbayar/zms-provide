@@ -192,7 +192,8 @@ class SainUploadServiceTest {
     }
 
     private List<CitizenUploadResponse> uploadOne() {
-        return service.upload(List.of(SainUploadPayload.ofCitizen(CustomerData.builder().build())), "admin");
+        return service.upload(List.of(new SainUploadPayload(CustomerData.builder().build(), null, null, false,
+                null, null, null, null, null, null, null)), "admin");
     }
 
     private static FeignException.Unauthorized unauthorized() {
